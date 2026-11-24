@@ -19,6 +19,7 @@ import sinon from 'sinon';
 import {
   FlowVersionDeleteRequestError,
   FlowVersionDeleteService,
+  FlowVersionError,
   type ConnectFlowVersionListReport,
   type ConnectFlowVersionListVersion,
   type FlowVersionAssessmentTarget,
@@ -51,7 +52,7 @@ const row = (n: number, extra: Partial<ConnectFlowVersionListVersion> = {}): Con
   ageDays: 299,
   createdById: null,
   createdByName: null,
-  lastModifiedDate: '2026-10-20T00:00:00Z',
+  lastModifiedDate: '2026-01-01T00:00:00Z',
   statusChangeDate: null,
   referenceCount: null,
   pausedInterviewCount: 0,
@@ -85,9 +86,13 @@ const report = (versions: ConnectFlowVersionListVersion[]): ConnectFlowVersionLi
     },
   ],
 });
+const asOf = '2026-10-27T00:00:00Z';
+const modifiedDaysAgo = (days: number): string => new Date(Date.parse(asOf) - days * 86_400_000).toISOString();
 const policy = { keepLatest: 1, olderThanDays: 90 };
 const classify = (versions: ConnectFlowVersionListVersion[]): ReturnType<typeof classifyRetentionFlow> =>
-  classifyRetentionFlow(report(versions).flows[0], policy);
+  classifyRetentionFlow(report(versions).flows[0], policy, asOf);
+const classifyLegacy = (versions: ConnectFlowVersionListVersion[]): ReturnType<typeof classifyRetentionFlow> =>
+  classifyRetentionFlow(report(versions).flows[0], policy, asOf, true);
 const reject = async (operation: Promise<unknown>, code: string): Promise<void> => {
   let caught: unknown;
   try {
@@ -99,30 +104,29 @@ const reject = async (operation: Promise<unknown>, code: string): Promise<void> 
 };
 
 describe('C4 retention policy', () => {
-  it('protects Active, latest N, and newest Obsolete statusChangeDate before age/eligibility filtering', () => {
+  it('protects Active and latest N without protecting older Obsolete versions', () => {
     const result = classify([
       row(1, { status: 'Active' }),
       row(2, { status: 'Obsolete', statusChangeDate: '2026-03-01T12:00:00Z' }),
       row(3, {
         status: 'Obsolete',
         statusChangeDate: '2026-02-01T12:00:00Z',
-        lastModifiedDate: '2026-10-27T12:00:00Z',
+        lastModifiedDate: '2026-01-01T00:00:00Z',
       }),
       row(4),
       row(7),
     ]);
     expect(result.versions.map((item) => item.disposition)).to.deep.equal([
       'KEPT',
-      'KEPT',
+      'CANDIDATE',
       'CANDIDATE',
       'CANDIDATE',
       'KEPT',
     ]);
-    expect(result.versions[1].reasons[0].code).to.equal('PREVIOUSLY_ACTIVE');
   });
 
   it('never lets a null timestamp beat a stored time', () => {
-    const result = classify([
+    const result = classifyLegacy([
       row(1, { status: 'Obsolete', statusChangeDate: null }),
       row(2, { status: 'Obsolete', statusChangeDate: '2026-03-01T12:00:00Z' }),
       row(3),
@@ -132,7 +136,7 @@ describe('C4 retention policy', () => {
   });
 
   it('conservatively protects all tied newest timestamps and all Obsolete when every timestamp is null', () => {
-    const tied = classify([
+    const tied = classifyLegacy([
       row(1, { status: 'Obsolete', statusChangeDate: '2026-03-01T12:00:00Z' }),
       row(2, { status: 'Obsolete', statusChangeDate: '2026-03-01T12:00:00Z' }),
       row(3),
@@ -141,7 +145,7 @@ describe('C4 retention policy', () => {
       'ROLLBACK_TIME_TIE',
       'ROLLBACK_TIME_TIE',
     ]);
-    const undated = classify([row(1, { status: 'Obsolete' }), row(2, { status: 'Obsolete' }), row(3)]);
+    const undated = classifyLegacy([row(1, { status: 'Obsolete' }), row(2, { status: 'Obsolete' }), row(3)]);
     expect(undated.versions.slice(0, 2).map((item) => item.reasons[0].code)).to.deep.equal([
       'ROLLBACK_TIME_UNAVAILABLE',
       'ROLLBACK_TIME_UNAVAILABLE',
@@ -151,7 +155,8 @@ describe('C4 retention policy', () => {
   it('distinguishes old-server missing field from valid stored null', () => {
     const version = row(1);
     Reflect.deleteProperty(version, 'statusChangeDate');
-    expect(() => classify([version, row(2)])).to.throw('Rebuild and restart');
+    expect(classify([version, row(2)]).versions[0].disposition).to.equal('CANDIDATE');
+    expect(() => classifyLegacy([version, row(2)])).to.throw('Rebuild and restart');
   });
 
   it('does not authorize a Flow when an unknown status prevents determining the protected set', () => {
@@ -159,18 +164,13 @@ describe('C4 retention policy', () => {
     expect(result.versions.every((item) => item.disposition === 'ERROR')).to.equal(true);
   });
 
-  it('retains genuine backend blockers and errors, uses inclusive server ages, and never substitutes a zero age', () => {
+  it('uses Last Modified Date while preserving list blockers and errors', () => {
     const result = classify([
-      row(1, {
-        outcome: 'BLOCKED',
-        deletable: false,
-        reasonCode: 'PAUSED_INTERVIEWS',
-        message: 'PAUSED_INTERVIEWS (2)',
-      }),
-      row(2, { outcome: 'ERROR', deletable: false, reasonCode: 'OPERATIONAL' }),
-      row(3, { ageDays: 89 }),
-      row(4, { ageDays: 90 }),
-      row(5, { ageDays: null }),
+      row(1, { outcome: 'BLOCKED', deletable: false, reasonCode: 'HAS_INTERVIEWS', ageDays: 0 }),
+      row(2, { outcome: 'ERROR', deletable: false, reasonCode: 'OPERATIONAL', ageDays: null }),
+      row(3, { ageDays: 299, lastModifiedDate: modifiedDaysAgo(89) }),
+      row(4, { ageDays: 0, lastModifiedDate: modifiedDaysAgo(91) }),
+      row(5, { ageDays: 299, lastModifiedDate: null }),
       row(6),
     ]);
     expect(result.versions.map((item) => item.disposition)).to.deep.equal([
@@ -181,19 +181,37 @@ describe('C4 retention policy', () => {
       'ERROR',
       'KEPT',
     ]);
-    expect(result.versions[0].reasons[0].message).to.equal('PAUSED_INTERVIEWS (2)');
+    expect(result.versions[1].retentionAgeDays).to.equal(299);
+    expect(result.versions[4].reasons[0].code).to.equal('RETENTION_AGE_UNAVAILABLE');
+  });
+
+  it('keeps versions exactly at the modified-date cutoff and selects only strictly older versions', () => {
+    const result = classify([
+      row(1, { lastModifiedDate: modifiedDaysAgo(90) }),
+      row(2, { lastModifiedDate: new Date(Date.parse(modifiedDaysAgo(90)) - 1).toISOString() }),
+      row(3),
+    ]);
+    expect(result.versions.map((item) => item.disposition)).to.deep.equal(['KEPT', 'CANDIDATE', 'KEPT']);
+    expect(result.versions[0].reasons[0].code).to.equal('AGE_THRESHOLD');
   });
 
   it('keeps young rows before checking backend eligibility, while preserving actual backend error and blocker metadata', () => {
     const result = classify([
       row(1, {
-        ageDays: 3,
+        ageDays: 299,
+        lastModifiedDate: modifiedDaysAgo(3),
         outcome: 'BLOCKED',
         deletable: false,
         reasonCode: 'PAUSED_INTERVIEWS',
         message: 'PAUSED_INTERVIEWS (1)',
       }),
-      row(2, { ageDays: 4, outcome: 'ERROR', deletable: false, reasonCode: 'OPERATIONAL' }),
+      row(2, {
+        ageDays: 299,
+        lastModifiedDate: modifiedDaysAgo(4),
+        outcome: 'ERROR',
+        deletable: false,
+        reasonCode: 'OPERATIONAL',
+      }),
       row(3),
     ]);
     expect(result.versions.slice(0, 2).map((item) => item.disposition)).to.deep.equal(['KEPT', 'KEPT']);
@@ -221,7 +239,17 @@ describe('C4 retention execution', () => {
     current = report([row(3), row(2), row(1)]);
     currentOrg = orgId;
     list = sandbox.stub().callsFake(() => structuredClone(current));
-    assess = sandbox.stub().throws('Real C4 execution must not request a separate delete preview');
+    assess = sandbox.stub().callsFake((targets: readonly FlowVersionAssessmentTarget[]) =>
+      Promise.resolve(
+        targets.map((target) => ({
+          versionId: target.versionId,
+          outcome: 'PASS',
+          reasonCode: null,
+          message: null,
+          evidence: [],
+        }))
+      )
+    );
     remove = sandbox.stub().callsFake((targets: readonly FlowVersionAssessmentTarget[]) => {
       const results: FlowVersionCoreDeleteResult[] = targets.map((target) => {
         const flow = current.flows.find((item) => item.definitionId === target.expectedDefinitionId)!;
@@ -248,11 +276,20 @@ describe('C4 retention execution', () => {
   });
   afterEach(() => sandbox.restore());
 
-  it('pages/list-merges through the C1 client before selecting, and a preview calls only unfiltered C1', async () => {
+  it('selects protections before one exact assessment batch per Flow and never mutates during preview', async () => {
     const plan = await service.plan({ all: true }, policy);
     expect(list.calledOnceWithExactly({ all: true })).to.equal(true);
     expect(plan.flows[0].versions.map((item) => item.disposition)).to.deep.equal(['KEPT', 'CANDIDATE', 'CANDIDATE']);
-    expect(assess.called || remove.called).to.equal(false);
+    expect(plan.flows[0].versions[1].assessment?.outcome).to.equal('PASS');
+    expect(assess.args).to.deep.equal([
+      [
+        [
+          { versionId: row(2).versionId, expectedDefinitionId: definitionId },
+          { versionId: row(1).versionId, expectedDefinitionId: definitionId },
+        ],
+      ],
+    ]);
+    expect(remove.called).to.equal(false);
   });
 
   it('snapshots the validated policy before the first asynchronous catalog read', async () => {
@@ -273,28 +310,179 @@ describe('C4 retention execution', () => {
     expect(plan.flows[0].versions.filter((item) => item.disposition === 'CANDIDATE')).to.have.length(2);
   });
 
+  it('preserves legacy async assessment behavior separately from synchronous eligibility', async () => {
+    current = report([
+      row(1, { outcome: 'BLOCKED', deletable: false, reasonCode: 'HAS_INTERVIEWS' }),
+      row(2),
+      row(3),
+      row(4),
+    ]);
+    assess.resolves([
+      { versionId: row(1).versionId, outcome: 'PASS', reasonCode: null, message: null, evidence: [] },
+      {
+        versionId: row(2).versionId,
+        outcome: 'BLOCKED',
+        reasonCode: 'HAS_WAIT_CONDITIONS',
+        message: 'Wait conditions still point at this version.',
+        evidence: [],
+      },
+      {
+        versionId: row(3).versionId,
+        outcome: 'ERROR',
+        reasonCode: 'DELETE_ERROR',
+        message: 'The version could not be assessed.',
+        evidence: [],
+      },
+    ]);
+    const plan = await service.plan({ all: true }, policy, { legacyRollbackProtection: true });
+    expect(plan.flows[0].versions.map((item) => item.disposition)).to.deep.equal([
+      'CANDIDATE',
+      'BLOCKED',
+      'ERROR',
+      'KEPT',
+    ]);
+    expect(plan.flows[0].versions[0]).to.include({ outcome: 'BLOCKED', reasonCode: 'HAS_INTERVIEWS' });
+    expect(plan.flows[0].versions[0].assessment?.outcome).to.equal('PASS');
+    expect(plan.flows[0].versions[1].reasons[0].code).to.equal('HAS_WAIT_CONDITIONS');
+    expect(assess.calledOnce).to.equal(true);
+    expect(remove.called).to.equal(false);
+    await service.execute(plan);
+    expect(remove.args).to.deep.equal([[[{ versionId: row(1).versionId, expectedDefinitionId: definitionId }]]]);
+  });
+
+  it('never promotes list blockers or list errors even when assessment would return PASS', async () => {
+    current = report([
+      row(1, {
+        status: 'Obsolete',
+        outcome: 'BLOCKED',
+        deletable: false,
+        reasonCode: 'HAS_INTERVIEWS',
+        message: 'Saved interviews remain.',
+        pausedInterviewCount: 1,
+      }),
+      row(2, {
+        outcome: 'ERROR',
+        deletable: false,
+        reasonCode: 'OPERATIONAL',
+        message: 'Interview lookup unavailable.',
+      }),
+      row(3),
+      row(4),
+    ]);
+    const plan = await service.plan({ flowName: 'billing__Invoice' }, policy);
+    expect(plan.flows[0].versions.map((item) => item.disposition)).to.deep.equal([
+      'BLOCKED',
+      'ERROR',
+      'CANDIDATE',
+      'KEPT',
+    ]);
+    expect(assess.args).to.deep.equal([[[{ versionId: row(3).versionId, expectedDefinitionId: definitionId }]]]);
+    expect(plan.flows[0].versions[0].assessment).to.equal(null);
+    expect(plan.flows[0].versions[0].reasons).to.deep.equal([
+      { code: 'HAS_INTERVIEWS', message: 'Saved interviews remain.' },
+    ]);
+    expect(plan.flows[0].versions[1].assessment).to.equal(null);
+    expect(plan.flows[0].versions[1].reasons).to.deep.equal([
+      { code: 'OPERATIONAL', message: 'Interview lookup unavailable.' },
+    ]);
+    await service.execute(plan);
+    expect(remove.args).to.deep.equal([[[{ versionId: row(3).versionId, expectedDefinitionId: definitionId }]]]);
+  });
+
+  it('keeps an assessment request failure visible and sends no deletion for that Flow', async () => {
+    assess.rejects(new FlowVersionError('PREVIEW_UNAVAILABLE', 'The preview could not be completed.'));
+    const plan = await service.plan({ all: true }, policy);
+    expect(plan.flows[0].versions.map((item) => item.disposition)).to.deep.equal(['KEPT', 'ERROR', 'ERROR']);
+    expect(plan.flows[0].versions[1].assessment).to.equal(null);
+    expect(plan.flows[0].versions[1].reasons[0].code).to.equal('PREVIEW_UNAVAILABLE');
+    await service.execute(plan);
+    expect(remove.called).to.equal(false);
+  });
+
+  it('uses separate one-Flow assessment batches in org scope without merging their targets', async () => {
+    const second = {
+      ...structuredClone(current.flows[0]),
+      definitionId: checksum('300000000000002'),
+      apiName: 'OtherFlow',
+      versions: [row(4), row(5)],
+      versionCount: 2,
+    };
+    current.flows.push(second);
+    current.candidateVersionCount = current.returnedVersionCount = 5;
+    await service.plan({ all: true }, policy);
+    expect(assess.args).to.deep.equal([
+      [
+        [
+          { versionId: row(2).versionId, expectedDefinitionId: definitionId },
+          { versionId: row(1).versionId, expectedDefinitionId: definitionId },
+        ],
+      ],
+      [[{ versionId: row(4).versionId, expectedDefinitionId: second.definitionId }]],
+    ]);
+    expect(remove.called).to.equal(false);
+  });
+
   it('rejects incomplete catalogs and old backend metadata with no deletion', async () => {
     current.catalogComplete = false;
     await reject(service.plan({ all: true }, policy), 'RETENTION_CATALOG_INCOMPLETE');
     current.catalogComplete = true;
     Reflect.deleteProperty(current.flows[0].versions[0], 'statusChangeDate');
-    await reject(service.plan({ all: true }, policy), 'RETENTION_METADATA_UNAVAILABLE');
+    await service.plan({ all: true }, policy);
+    await reject(
+      service.plan({ all: true }, policy, { legacyRollbackProtection: true }),
+      'RETENTION_METADATA_UNAVAILABLE'
+    );
     expect(remove.called).to.equal(false);
   });
 
-  it('reuses Core deletion for exact approved IDs without a preview round, including fully qualified API names', async () => {
+  it('sends one Core deletion batch for all exact approved IDs of a fully qualified Flow', async () => {
     const plan = await service.plan({ flowName: 'billing__Invoice' }, policy);
     const result = await service.execute(plan);
     expect(result.outcome).to.equal('SUCCEEDED');
     expect(result.results.map((item) => item.versionNumber)).to.deep.equal([1, 2]);
     expect(remove.args).to.deep.equal([
-      [[{ versionId: row(1).versionId, expectedDefinitionId: definitionId }]],
-      [[{ versionId: row(2).versionId, expectedDefinitionId: definitionId }]],
+      [
+        [
+          { versionId: row(1).versionId, expectedDefinitionId: definitionId },
+          { versionId: row(2).versionId, expectedDefinitionId: definitionId },
+        ],
+      ],
     ]);
-    expect(assess.called).to.equal(false);
-    expect(list.callCount).to.be.greaterThan(3);
+    expect(assess.calledOnce).to.equal(true);
+    expect(list.callCount).to.equal(3);
+    expect(result.counts?.[0]).to.include({ versionCountBefore: 3, versionCountAfter: 1 });
     expect(list.args.every(([input]) => !('status' in input) && !('deletable' in input))).to.equal(true);
     expect(current.flows[0].versions.map((item) => item.versionNumber)).to.deep.equal([3]);
+  });
+
+  it('reports an old Obsolete version with a saved interview as blocked rather than retained', async () => {
+    current = report([row(1, { status: 'Obsolete', pausedInterviewCount: 1 }), row(2, { status: 'Active' }), row(3)]);
+    assess.resolves([
+      {
+        versionId: row(1).versionId,
+        outcome: 'BLOCKED',
+        reasonCode: 'HAS_INTERVIEWS',
+        message: 'Saved interviews remain.',
+        evidence: [],
+      },
+    ]);
+    const plan = await service.plan({ flowName: 'billing__Invoice' }, policy);
+    expect(plan.flows[0].versions.map((item) => item.disposition)).to.deep.equal(['BLOCKED', 'KEPT', 'KEPT']);
+    expect(plan.flows[0].versions[0].reasons[0].code).to.equal('HAS_INTERVIEWS');
+    expect(plan.legacyRollbackProtection).to.equal(undefined);
+    expect(remove.called).to.equal(false);
+  });
+
+  it('preserves deletion acknowledgements if the final inventory read fails', async () => {
+    const plan = await service.plan({ flowName: 'billing__Invoice' }, policy);
+    list.onThirdCall().rejects(new Error('List unavailable'));
+    const result = await service.execute(plan);
+    expect(result.outcome).to.equal('SUCCEEDED');
+    expect(result.results.every((item) => item.state === 'SUCCEEDED')).to.equal(true);
+    expect(result.counts?.[0]).to.include({ versionCountBefore: 3, versionCountAfter: null });
+    expect(result.after).to.equal(null);
+    expect(result.warnings.join(' ')).to.include('remaining version count could not be read');
+    expect(remove.calledOnce).to.equal(true);
   });
 
   it('never retargets a replaced version number after preview', async () => {
@@ -306,10 +494,21 @@ describe('C4 retention execution', () => {
     expect(remove.args).to.deep.equal([[[{ versionId: row(2).versionId, expectedDefinitionId: definitionId }]]]);
   });
 
-  it('fresh retention check protects a candidate that became the rollback target before Core deletion', async () => {
+  it('does not add newly eligible versions and rechecks the approved Last Modified Date before deletion', async () => {
+    current.flows[0].versions[2].lastModifiedDate = modifiedDaysAgo(1);
     const plan = await service.plan({ all: true }, policy);
-    // Execution resolves the exact ID first; the following read is the retention-policy recheck.
-    list.onCall(list.callCount + 1).callsFake(() => {
+    current.flows[0].versions[2].lastModifiedDate = modifiedDaysAgo(100);
+    current.flows[0].versions[1].lastModifiedDate = null;
+    const result = await service.execute(plan);
+    expect(result.results).to.have.length(1);
+    expect(result.results[0]).to.include({ versionNumber: 2, state: 'FAILED' });
+    expect(result.results[0].error?.code).to.equal('RETENTION_AGE_UNAVAILABLE');
+    expect(remove.called).to.equal(false);
+  });
+
+  it('fresh retention check protects a candidate that became the rollback target before Core deletion', async () => {
+    const plan = await service.plan({ all: true }, policy, { legacyRollbackProtection: true });
+    list.onCall(list.callCount).callsFake(() => {
       current.flows[0].versions[2].status = 'Obsolete';
       current.flows[0].versions[2].statusChangeDate = '2026-10-27T12:00:00Z';
       return structuredClone(current);
@@ -318,21 +517,40 @@ describe('C4 retention execution', () => {
     expect(result.results.map((item) => item.state)).to.deep.equal(['BLOCKED', 'SUCCEEDED']);
     expect(result.results[0].source).to.equal('CLIENT_POLICY');
     expect(remove.args).to.deep.equal([[[{ versionId: row(2).versionId, expectedDefinitionId: definitionId }]]]);
-    expect(assess.called).to.equal(false);
+    expect(assess.calledOnce).to.equal(true);
   });
 
-  it('keeps a fresh catalog assessment error distinct from a blocker and continues an eligible sibling', async () => {
+  it('does not delete an approved candidate whose fresh list eligibility becomes an error', async () => {
     const plan = await service.plan({ all: true }, policy);
-    list.onCall(list.callCount + 1).callsFake(() => {
-      Object.assign(current.flows[0].versions[2], { outcome: 'ERROR', deletable: false, reasonCode: 'DELETE_ERROR' });
-      return structuredClone(current);
-    });
+    Object.assign(current.flows[0].versions[2], { outcome: 'ERROR', deletable: false, reasonCode: 'OPERATIONAL' });
     const result = await service.execute(plan);
     expect(result.results.map((item) => item.state)).to.deep.equal(['FAILED', 'SUCCEEDED']);
-    expect(result.results[0].error?.code).to.equal('RETENTION_RECHECK_ERROR');
+    expect(result.results[0].error?.code).to.equal('OPERATIONAL');
     expect(remove.args).to.deep.equal([[[{ versionId: row(2).versionId, expectedDefinitionId: definitionId }]]]);
-    expect(assess.called).to.equal(false);
+    expect(assess.calledOnce).to.equal(true);
   });
+
+  for (const [code, status] of [
+    ['HAS_INTERVIEWS', 'Draft'],
+    ['PACKAGED_VERSION', 'Draft'],
+    ['ACTIVE_VERSION', 'Active'],
+  ] as const) {
+    it(`preserves fresh ${code} details before deleting the remaining approved candidates`, async () => {
+      const plan = await service.plan({ flowName: 'billing__Invoice' }, policy);
+      const message = `Core reported ${code}.`;
+      Object.assign(current.flows[0].versions[2], {
+        status,
+        outcome: 'BLOCKED',
+        deletable: false,
+        reasonCode: code,
+        message,
+      });
+      const result = await service.execute(plan);
+      expect(result.results.map((item) => item.state)).to.deep.equal(['BLOCKED', 'SUCCEEDED']);
+      expect(result.results[0].error).to.deep.equal({ code, message });
+      expect(remove.args).to.deep.equal([[[{ versionId: row(2).versionId, expectedDefinitionId: definitionId }]]]);
+    });
+  }
 
   it('retains actual Core blocker results while continuing eligible siblings', async () => {
     const plan = await service.plan({ all: true }, policy);
@@ -359,10 +577,14 @@ describe('C4 retention execution', () => {
     });
     expect(result.results[0].coreResult?.evidence).to.deep.equal([]);
     expect(remove.args).to.deep.equal([
-      [[{ versionId: row(1).versionId, expectedDefinitionId: definitionId }]],
-      [[{ versionId: row(2).versionId, expectedDefinitionId: definitionId }]],
+      [
+        [
+          { versionId: row(1).versionId, expectedDefinitionId: definitionId },
+          { versionId: row(2).versionId, expectedDefinitionId: definitionId },
+        ],
+      ],
     ]);
-    expect(assess.called).to.equal(false);
+    expect(assess.calledOnce).to.equal(true);
   });
 
   it('preserves a Core error outcome and continues the next approved retention candidate', async () => {
@@ -385,7 +607,7 @@ describe('C4 retention execution', () => {
     expect(result.results[0].source).to.equal('CORE');
     expect(result.results[0].coreResult?.outcome).to.equal('ERROR');
     expect(result.results[0].error?.code).to.equal('DELETE_ERROR');
-    expect(remove.callCount).to.equal(2);
+    expect(remove.calledOnce).to.equal(true);
   });
 
   it('stops all later flows after an uncertain Core bulk-delete request', async () => {
@@ -405,7 +627,7 @@ describe('C4 retention execution', () => {
     });
     remove.rejects(new FlowVersionDeleteRequestError('NETWORK', 'No response.', false, null, true));
     const result = await service.execute(await service.plan({ all: true }, policy));
-    expect(result.results.map((item) => item.state)).to.deep.equal(['UNKNOWN', 'NOT_ATTEMPTED', 'NOT_ATTEMPTED']);
+    expect(result.results.map((item) => item.state)).to.deep.equal(['UNKNOWN', 'UNKNOWN', 'NOT_ATTEMPTED']);
     expect(remove.calledOnce).to.equal(true);
     expect(result.outcome).to.equal('UNKNOWN');
   });
@@ -427,7 +649,7 @@ describe('C4 retention execution', () => {
     const plan = await service.plan({ all: true }, policy);
     sandbox.stub(FlowVersionDeleteService.prototype, 'execute').rejects(new Error('Unexpected failure'));
     const result = await service.execute(plan);
-    expect(result.results.map((item) => item.state)).to.deep.equal(['UNKNOWN', 'NOT_ATTEMPTED']);
+    expect(result.results.map((item) => item.state)).to.deep.equal(['UNKNOWN', 'UNKNOWN']);
     expect(result.results.every((item) => item.targetDeleted === null)).to.equal(true);
     expect(result.outcome).to.equal('UNKNOWN');
   });

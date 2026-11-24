@@ -15,7 +15,8 @@
  */
 
 import { stripVTControlCharacters } from 'node:util';
-import { Ux } from '@salesforce/sf-plugins-core';
+import ansis from 'ansis';
+import { StandardColors, Ux } from '@salesforce/sf-plugins-core';
 import type { ConnectFlowVersionListReport, ConnectFlowVersionListVersion } from '@salesforce/flow-node';
 import type { PublicBlockingReason } from './flowVersionReasons.js';
 
@@ -143,14 +144,24 @@ const reasonText = (version: FlowVersionListResultVersion): string => {
   return cell(version.reasonCode);
 };
 
-/** Org summaries stay compact; a one-Flow table includes every requested API field. */
+/** Keep headings visually separate without introducing another table or progress renderer. */
+const versionHeading = (number: number): string =>
+  `${ansis.dim('────────────── ')}${ansis.bold(`Version ${number}`)}${ansis.dim(' ──────────────')}`;
+
+const deletionIndicator = (version: FlowVersionListResultVersion): string => {
+  if (version.outcome === 'ERROR') return StandardColors.error('✖ Deletable: Error');
+  if (version.deletable) return StandardColors.success('✔ Deletable: Yes');
+  return StandardColors.warning('! Deletable: No');
+};
+
+/** Org summaries stay compact; one-Flow details keep every fact in a block per version. */
 export const formatVersionListResult = (
   report: FlowVersionListCommandResult,
   targetOrg: string,
   flowName?: string
 ): string => {
-  const ux = new Ux({ jsonEnabled: false });
   if (flowName === undefined) {
+    const ux = new Ux({ jsonEnabled: false });
     const table = ux.makeTable({
       data: report.flows.map((flow) => ({
         flow: safeText(flow.flow),
@@ -173,48 +184,33 @@ export const formatVersionListResult = (
         flow.versionLimit
       } versions.`
     : `${safeText(flowName)} in ${safeText(targetOrg)}`;
-  const table = ux.makeTable({
-    data: versions.map((version) => ({
-      version: String(version.versionNumber),
-      status: cell(version.status),
-      name: cell(version.versionName),
-      created: date(version.createdDate),
-      modified: date(version.lastModifiedDate),
-      creator: cell(version.createdByName),
-      age: version.ageDays === null ? '' : `${version.ageDays}d`,
-      runInMode: cell(version.runInMode),
-      apiVersion: cell(version.apiVersion),
-      capacityCategory: cell(version.capacityCategory),
-      metrics: version.areMetricsLoggedToDataCloud === null ? '' : version.areMetricsLoggedToDataCloud ? 'Yes' : 'No',
-      paused: cell(version.pausedInterviewCount),
-      failed: cell(version.failedInterviewCount),
-      autosaved: cell(version.autosavedInterviewCount),
-      saved: cell(version.savedInterviewCount),
-      deletable: version.outcome === 'ERROR' ? 'Error' : version.deletable ? 'Yes' : 'No',
-      reason: reasonText(version),
-    })),
-    columns: [
-      { key: 'version', name: 'Version' },
-      { key: 'status', name: 'Status', width: 14, overflow: 'wrap' },
-      { key: 'name', name: 'Flow Version Name', width: 26, overflow: 'wrap' },
-      { key: 'created', name: 'Created' },
-      { key: 'modified', name: 'Last Modified' },
-      { key: 'creator', name: 'Created By', width: 24, overflow: 'wrap' },
-      { key: 'age', name: 'Age' },
-      { key: 'runInMode', name: 'Run in Mode', width: 24, overflow: 'wrap' },
-      { key: 'apiVersion', name: 'API Version' },
-      { key: 'capacityCategory', name: 'Capacity Category', width: 20, overflow: 'wrap' },
-      { key: 'metrics', name: 'Log Metrics to Data Cloud' },
-      { key: 'paused', name: 'Paused' },
-      { key: 'failed', name: 'Failed' },
-      { key: 'autosaved', name: 'Autosaved' },
-      { key: 'saved', name: 'Saved Interviews' },
-      { key: 'deletable', name: 'Deletable' },
-      { key: 'reason', name: 'Reason', width: 32, overflow: 'wrap' },
-    ],
-    // Keep all 17 columns rather than collapsing or truncating facts to fit a narrow terminal.
-    maxWidth: 'none',
-    overflow: 'wrap',
+  const blocks = versions.map((version) => {
+    const metrics =
+      version.areMetricsLoggedToDataCloud === null ? '' : version.areMetricsLoggedToDataCloud ? 'Yes' : 'No';
+    const reason = reasonText(version);
+    const highlight = version.outcome === 'ERROR' ? StandardColors.error : StandardColors.warning;
+    const saved = cell(version.savedInterviewCount);
+    return [
+      versionHeading(version.versionNumber),
+      `  Status: ${ansis.bold(cell(version.status))}`,
+      `  ${deletionIndicator(version)}`,
+      `  Reason: ${reason ? highlight(reason) : ''}`,
+      `  Saved Interviews: ${
+        version.savedInterviewCount !== null && version.savedInterviewCount > 0 ? highlight(saved) : saved
+      } | Paused: ${cell(version.pausedInterviewCount)} | Failed: ${cell(
+        version.failedInterviewCount
+      )} | Autosaved: ${cell(version.autosavedInterviewCount)}`,
+      `  Flow Version Name: ${ansis.cyan.bold(cell(version.versionName))}`,
+      `  Created: ${date(version.createdDate)} | Last Modified: ${date(version.lastModifiedDate)} | Age: ${
+        version.ageDays === null ? '' : `${version.ageDays}d`
+      }`,
+      `  Created By: ${cell(version.createdByName)}`,
+      `  Run in Mode: ${cell(version.runInMode)} | API Version: ${cell(version.apiVersion)}`,
+      `  Capacity Category: ${cell(version.capacityCategory)}`,
+      `  Log Metrics to Data Cloud: ${metrics}`,
+    ].join('\n');
   });
-  return `\n${title}\n${versions.length ? table : 'No Flow versions match the selected filters.'}\n`;
+  return `\n${ansis.bold(title)}\n\n${
+    blocks.length ? blocks.join('\n\n') : 'No Flow versions match the selected filters.'
+  }\n`;
 };

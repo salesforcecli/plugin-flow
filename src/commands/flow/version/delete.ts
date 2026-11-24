@@ -19,10 +19,10 @@ import { Messages, SfError } from '@salesforce/core';
 import {
   FlowVersionDeleteService,
   ConnectFlowVersionDeleteClient,
+  ConnectFlowVersionJobClient,
   FlowVersionError,
   type FlowVersionDeleteExecutionReport,
   type FlowVersionDeletePlan,
-  type FlowVersionDeleteTarget,
 } from '@salesforce/flow-node';
 import { Flags, SfCommand } from '@salesforce/sf-plugins-core';
 import { ConfirmationPrompt } from '../../../ux/confirmation.js';
@@ -31,13 +31,22 @@ import {
   projectNormalReport,
   projectForceReport,
   mutationExitCode,
-  type FlowVersionMutationReport,
 } from '../../../reporters/flowVersionMutationReport.js';
+import {
+  projectNormalCommandResult,
+  projectForceCommandResult,
+  type FlowVersionCommandResult,
+} from '../../../reporters/flowVersionPublicReport.js';
+import { publicBlockingReason } from '../../../reporters/flowVersionReasons.js';
 import {
   assertForceDeleteTerminal,
   forceDeleteVersionNumber,
   runForceVersionDeletion,
 } from '../../../services/flowVersionForceDeletion.js';
+import {
+  FlowVersionAsyncDeleteService,
+  type FlowVersionAsyncDeleteReport,
+} from '../../../services/flowVersionAsyncDelete.js';
 
 Messages.importMessagesDirectoryFromMetaUrl(import.meta.url);
 const messages = Messages.loadMessages('@salesforce/plugin-flow', 'flow.version.delete');
@@ -54,7 +63,7 @@ export type FlowVersionDeleteCommandReport = {
   deletion: FlowVersionDeleteExecutionReport | null;
 };
 
-export type FlowVersionDeleteCommandResult = FlowVersionMutationReport;
+export type FlowVersionDeleteCommandResult = FlowVersionCommandResult | FlowVersionAsyncDeleteReport;
 
 type ArgumentFlag = {
   type: 'option' | 'boolean';
@@ -116,61 +125,97 @@ const sdkError = (error: unknown): never => {
   throw error;
 };
 
-const reasonDetails = (code: string | null, message: string | null): string[] => {
-  if (code === null && message === null) return [];
-  const detail = code === null ? message! : message && message !== code ? `${code}: ${message}` : code;
-  return [`    ${terminalText(detail)}`];
-};
-
-const assessmentDetails = (target: FlowVersionDeleteTarget): string[] => {
-  if (target.error) return reasonDetails(target.error.code, target.error.message);
-  if (target.assessment && target.assessment.outcome !== 'PASS')
-    return reasonDetails(target.assessment.reasonCode, target.assessment.message);
-  return [];
-};
-
 const formattedFlowName = (plan: FlowVersionDeletePlan): string =>
   plan.namespace ? `${terminalText(plan.namespace)}__${terminalText(plan.flowName)}` : terminalText(plan.flowName);
 
-export const formatVersionDeleteReport = (
-  report: FlowVersionDeleteCommandReport,
-  displayOutcome: string = report.outcome
-): string => {
+const detail = (code: string | null, message: string | null, count: number | null = null): string => {
+  const reason = publicBlockingReason(code, message, count);
+  if (!reason) return message === null ? '' : terminalText(message);
+  const countText = reason.count == null ? '' : ` (${reason.count})`;
+  return terminalText(`${reason.code}${countText}${message && message !== code ? `: ${message}` : ''}`);
+};
+
+type DisplayRow = { version: number; result: string; detail: string };
+
+export const formatVersionDeleteReport = (report: FlowVersionDeleteCommandReport, includeWarnings = true): string => {
+  const rows: DisplayRow[] = report.deletion
+    ? report.deletion.results.map((target) => {
+        const core = target.coreResult;
+        const reason = core ?? target.error ?? target.assessment;
+        const code = reason && 'reasonCode' in reason ? reason.reasonCode : reason?.code ?? null;
+        const message = reason?.message ?? null;
+        if (target.state === 'UNKNOWN')
+          return { version: target.versionNumber, result: 'UNCONFIRMED', detail: message ?? '' };
+        if (core?.outcome === 'DELETED')
+          return { version: target.versionNumber, result: 'DELETED', detail: detail(core.reasonCode, core.message) };
+        if (core?.outcome === 'BLOCKED' || target.state === 'BLOCKED')
+          return { version: target.versionNumber, result: 'BLOCKED', detail: detail(code, message) };
+        return {
+          version: target.versionNumber,
+          result: 'FAILED',
+          detail: terminalText([code, message].filter(Boolean).join(': ') || 'Deletion failed'),
+        };
+      })
+    : report.plan.versions.map((target) => {
+        if (target.error)
+          return { version: target.versionNumber, result: 'Would fail', detail: terminalText(target.error.message) };
+        const assessment = target.assessment;
+        const listDetail = [
+          `deletable: ${target.deletable ?? 'unavailable'}`,
+          detail(assessment?.reasonCode ?? null, assessment?.message ?? null, target.savedInterviewCount ?? null),
+        ]
+          .filter(Boolean)
+          .join('; ');
+        if (assessment?.outcome === 'PASS')
+          return { version: target.versionNumber, result: 'Would delete', detail: listDetail };
+        if (assessment?.outcome === 'BLOCKED')
+          return {
+            version: target.versionNumber,
+            result: 'Would be blocked',
+            detail: listDetail,
+          };
+        return {
+          version: target.versionNumber,
+          result: 'Would fail',
+          detail: listDetail,
+        };
+      });
   const lines = [
-    '=== Flow version deletion',
-    `Target org: ${terminalText(report.targetOrg)} | API: ${terminalText(report.apiVersion)} | Mode: NORMAL`,
-    `Flow: ${formattedFlowName(report.plan)}`,
-    `Definition: ${terminalText(report.plan.definitionId)}`,
-    '',
-    report.deletion ? '=== Results' : '=== Selected versions',
+    `${report.deletion ? 'Deleting' : 'Preview deletion of'} ${
+      report.plan.versions.length
+    } versions of ${formattedFlowName(report.plan)} in ${terminalText(report.targetOrg)}`,
   ];
+  if (report.dryRun) lines.push('Dry run. Nothing was deleted.');
+  lines.push(
+    '',
+    ' Version  Result            Detail',
+    ' ───────  ────────────────  ──────────────────────────────────────'
+  );
+  for (const row of rows)
+    lines.push(` ${String(row.version).padEnd(7)}  ${row.result.padEnd(16)}  ${terminalText(row.detail)}`.trimEnd());
   if (report.deletion) {
-    for (const result of report.deletion.results) {
-      const core = result.coreResult;
+    const succeeded = rows.filter((row) => row.result === 'DELETED').length;
+    const blocked = rows.filter((row) => row.result === 'BLOCKED').length;
+    const failed = rows.filter((row) => row.result === 'FAILED').length;
+    const unconfirmed = rows.filter((row) => row.result === 'UNCONFIRMED').length;
+    lines.push(
+      '',
+      `${succeeded} succeeded, ${blocked} blocked, ${failed} failed${
+        unconfirmed ? `, ${unconfirmed} unconfirmed` : ''
+      }.`
+    );
+    for (const row of rows.filter((item) => item.result === 'BLOCKED' && item.detail.startsWith('INTERVIEWS')))
       lines.push(
-        `  v${result.versionNumber} | ${terminalText(result.versionId ?? 'Not resolved')} | ${
-          core?.outcome ?? result.state
-        }`
+        `Version ${row.version} is blocked by saved interviews. To remove it, use --versions ${row.version} --force.`
       );
-      if (result.source === 'CLIENT_POLICY') lines.push('    Source: Client policy');
-      lines.push(...(core ? reasonDetails(core.reasonCode, core.message) : assessmentDetails(result)));
-    }
-  } else {
-    for (const version of report.plan.versions) {
-      const assessment = version.assessment?.outcome ?? (version.error ? 'RESOLUTION FAILED' : 'Not assessed');
+    if (unconfirmed)
       lines.push(
-        `  v${version.versionNumber} | ${terminalText(version.versionId ?? 'Not resolved')} | ${terminalText(
-          version.status ?? 'Status unavailable'
-        )} | ${assessment}`
+        'Reconcile the exact selected versions with flow version list or Setup before another deletion attempt.'
       );
-      lines.push(...assessmentDetails(version));
-    }
   }
-  lines.push('', `Outcome: ${displayOutcome}`);
-  for (const warning of report.deletion?.warnings ?? report.plan.warnings) {
-    lines.push(`Warning: ${terminalText(warning)}`);
-  }
-  if (report.dryRun) lines.push(messages.getMessage('dryRunNotice'));
+  if (includeWarnings)
+    for (const warning of report.deletion?.warnings ?? report.plan.warnings)
+      lines.push(`Warning: ${terminalText(warning)}`);
   return `\n${lines.join('\n')}\n`;
 };
 
@@ -200,7 +245,12 @@ export default class FlowVersionDelete extends SfCommand<FlowVersionDeleteComman
       default: false,
       summary: messages.getMessage('flags.no-prompt.summary'),
     }),
-    force: Flags.boolean({ default: false, summary: messages.getMessage('flags.force.summary') }),
+    async: Flags.boolean({
+      default: false,
+      exclusive: ['force'],
+      summary: messages.getMessage('flags.async.summary'),
+    }),
+    force: Flags.boolean({ default: false, exclusive: ['async'], summary: messages.getMessage('flags.force.summary') }),
   };
 
   public async run(): Promise<FlowVersionDeleteCommandResult> {
@@ -235,19 +285,21 @@ export default class FlowVersionDelete extends SfCommand<FlowVersionDeleteComman
         json,
         display: (message: string): void => this.log(message),
       });
-      const result = projectForceReport(internalReport);
-      process.exitCode = mutationExitCode(result);
-      return result;
+      process.exitCode = mutationExitCode(projectForceReport(internalReport));
+      return projectForceCommandResult(internalReport);
     }
     const canPrompt = !json && process.stdin.isTTY === true && process.stdout.isTTY === true;
     const dryRun = flags['dry-run'] || (!approved && !canPrompt);
     const org = flags['target-org'];
     const connection = org.getConnection(flags['api-version']);
+    const apiVersion = Number.parseFloat(connection.getApiVersion());
+    if (flags.async && (!Number.isFinite(apiVersion) || apiVersion < 69))
+      throw messages.createError('error.jobsApiVersion', [connection.getApiVersion()], [], 2);
     const service = new FlowVersionDeleteService(new ConnectFlowVersionDeleteClient(connection));
     const plan = await service
       .plan(
         { flowName: flags.flow, versions: flags.versions.join(','), namespace: flags.namespace },
-        { preview: dryRun }
+        { preview: false }
       )
       .catch(sdkError);
     const report: FlowVersionDeleteCommandReport = {
@@ -261,21 +313,38 @@ export default class FlowVersionDelete extends SfCommand<FlowVersionDeleteComman
       plan,
       deletion: null,
     };
-    const finish = (): FlowVersionMutationReport => {
-      const result = projectNormalReport(report);
-      process.exitCode = mutationExitCode(result);
-      return result;
+    if (flags.async) return this.runAsyncDelete(report, new ConnectFlowVersionJobClient(connection), approved, json);
+    return this.runNormalDeletion(report, service, approved, json);
+  }
+
+  private async runNormalDeletion(
+    report: FlowVersionDeleteCommandReport,
+    service: FlowVersionDeleteService,
+    approved: boolean,
+    json: boolean
+  ): Promise<FlowVersionCommandResult> {
+    const finish = (): FlowVersionCommandResult => {
+      process.exitCode = mutationExitCode(projectNormalReport(report));
+      return projectNormalCommandResult(report);
     };
-    if (report.dryRun) {
-      if (!json) this.log(formatVersionDeleteReport(report));
+    if (!json) this.log(formatVersionDeleteReport(report));
+    if (report.dryRun) return finish();
+
+    const resolvedCount = report.plan.versions.filter((version) => version.versionId !== null).length;
+    if (resolvedCount === 0) {
+      report.outcome = 'FAILED';
+      if (!json) this.log(messages.getMessage('noResolvedVersions'));
       return finish();
     }
-    if (!approved) {
-      this.log(formatVersionDeleteReport(report));
-      let confirmed: boolean;
+    if (resolvedCount > 0 && !approved) {
       try {
-        confirmed = await new ConfirmationPrompt().confirm({
-          message: messages.getMessage('confirmDelete', [plan.versions.length, report.targetOrg]),
+        report.confirmed = await new ConfirmationPrompt().confirm({
+          message: messages.getMessage('confirmDelete', [
+            report.plan.versions.length,
+            formattedFlowName(report.plan),
+            terminalText(report.targetOrg),
+            report.plan.versions.filter((version) => version.versionId !== null && version.deletable === true).length,
+          ]),
           ms: 60_000,
           defaultAnswer: false,
         });
@@ -285,17 +354,138 @@ export default class FlowVersionDelete extends SfCommand<FlowVersionDeleteComman
         this.log(messages.getMessage('confirmationTimedOut'));
         return finish();
       }
-      if (!confirmed) {
+      if (!report.confirmed) {
         report.outcome = 'CANCELLED';
         this.log(messages.getMessage('cancelled'));
         return finish();
       }
     }
-    report.confirmed = true;
-    report.deletion = await service.execute(plan).catch(sdkError);
+    report.confirmed = resolvedCount > 0;
+    report.deletion = await service.execute(report.plan).catch(sdkError);
     report.outcome = report.deletion.outcome;
     const result = finish();
-    if (!json) this.log(formatVersionDeleteReport(report, result.outcome));
+    if (!json) this.log(formatVersionDeleteReport(report));
     return result;
+  }
+
+  private async runAsyncDelete(
+    normalReport: FlowVersionDeleteCommandReport,
+    jobs: ConnectFlowVersionJobClient,
+    approved: boolean,
+    json: boolean
+  ): Promise<FlowVersionAsyncDeleteReport> {
+    const { plan } = normalReport;
+    const previewReport: FlowVersionDeleteCommandReport = { ...normalReport, dryRun: true };
+    const resolvedCount = plan.versions.filter((version) => version.versionId !== null).length;
+    const report: FlowVersionAsyncDeleteReport = {
+      contractVersion: '1',
+      mode: 'ASYNC_DELETE',
+      targetOrg: normalReport.targetOrg,
+      apiVersion: normalReport.apiVersion,
+      flow: plan.namespace ? `${plan.namespace}__${plan.flowName}` : plan.flowName,
+      dryRun: normalReport.dryRun,
+      confirmed: false,
+      outcome: 'previewed',
+      jobId: null,
+      status: null,
+      submission: 'not_submitted',
+      queuedVersions: [],
+      versions: [],
+      notQueued: plan.versions
+        .filter((version) => version.versionId === null)
+        .map((version) => ({
+          versionNumber: version.versionNumber,
+          reasonCode: version.error?.code ?? 'VERSION_NOT_FOUND',
+          message: version.error?.message ?? 'This version number could not be resolved to a Flow version ID.',
+        })),
+      preview: projectNormalCommandResult(previewReport),
+      error: null,
+    };
+    const finish = (): FlowVersionAsyncDeleteReport => {
+      process.exitCode =
+        report.outcome === 'queued'
+          ? report.notQueued.length > 0
+            ? 68
+            : 0
+          : report.outcome === 'previewed'
+          ? 0
+          : report.outcome === 'timed_out'
+          ? 69
+          : report.outcome === 'interrupted'
+          ? 130
+          : 1;
+      if (!json) {
+        for (const version of report.notQueued)
+          this.log(
+            `Version ${version.versionNumber} not queued: ${terminalText(version.reasonCode)}: ${terminalText(
+              version.message
+            )}`
+          );
+        if (report.outcome === 'queued' && report.jobId !== null) {
+          this.log(messages.getMessage('asyncQueued', [terminalText(report.jobId)]));
+          this.log(
+            messages.getMessage('asyncReportCommand', [
+              this.config.bin,
+              terminalText(report.targetOrg),
+              terminalText(report.apiVersion),
+              terminalText(report.jobId),
+            ])
+          );
+        } else if (report.outcome === 'previewed') this.log(messages.getMessage('asyncPreviewNotice'));
+        else if (report.outcome === 'cancelled') this.log(messages.getMessage('asyncCancelled'));
+        else if (report.outcome === 'timed_out') this.log(messages.getMessage('asyncTimedOut'));
+        if (report.outcome === 'error' && report.submission === 'not_submitted')
+          this.log(messages.getMessage('asyncRejected'));
+        if (report.submission === 'unconfirmed') {
+          this.warn(messages.getMessage('asyncUnconfirmed'));
+          if (report.jobId !== null) this.log(`Possible job ID: ${terminalText(report.jobId)}`);
+        }
+        if (report.error) this.log(`${terminalText(report.error.code)}: ${terminalText(report.error.message)}`);
+      }
+      return report;
+    };
+    if (!json) this.log(formatVersionDeleteReport(normalReport));
+    if (report.dryRun) return finish();
+    if (resolvedCount === 0) {
+      report.outcome = 'error';
+      report.error = {
+        code: 'ASYNC_DELETE_NO_RESOLVED_VERSIONS',
+        message: messages.getMessage('error.asyncNoResolvedVersions'),
+      };
+      return finish();
+    }
+    if (!approved) {
+      try {
+        report.confirmed = await new ConfirmationPrompt().confirm({
+          message: messages.getMessage('confirmAsyncDelete', [
+            resolvedCount,
+            formattedFlowName(plan),
+            terminalText(report.targetOrg),
+          ]),
+          ms: 60_000,
+          defaultAnswer: false,
+        });
+      } catch (error) {
+        if (!(error instanceof ConfirmationTimeoutError)) throw error;
+        report.outcome = 'timed_out';
+        return finish();
+      }
+      if (!report.confirmed) {
+        report.outcome = 'cancelled';
+        return finish();
+      }
+    }
+    report.confirmed = true;
+    const controller = new AbortController();
+    const interrupt = (): void => controller.abort();
+    process.once('SIGINT', interrupt);
+    process.once('SIGTERM', interrupt);
+    try {
+      await new FlowVersionAsyncDeleteService(jobs).run(report, plan, controller.signal);
+    } finally {
+      process.off('SIGINT', interrupt);
+      process.off('SIGTERM', interrupt);
+    }
+    return finish();
   }
 }

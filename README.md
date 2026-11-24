@@ -316,7 +316,7 @@ Delete selected Flow versions normally, or force-delete one version with interac
 ```
 USAGE
   $ sf flow version delete -o <value> -f <value> --versions <value>... [--json] [--flags-dir <value>] [--api-version
-    <value>] [--namespace <value>] [--dry-run] [-p] [--force]
+    <value>] [--namespace <value>] [--dry-run] [-p] [--async | --force]
 
 FLAGS
   -f, --flow=<value>         (required) API DeveloperName of the Flow, without its namespace prefix.
@@ -325,8 +325,11 @@ FLAGS
   -p, --no-prompt            Authorize normal deletion without prompting; ignored by --force, which requires typed
                              confirmation.
       --api-version=<value>  Override the api version used for api requests made by this command
-      --dry-run              Preview the selected normal or force deletion without mutating the org.
-      --force                Force-delete one version using an interactive impact preview and typed Flow name/version
+      --async                Queue normal deletion as a server job and return its job ID. Cannot be combined with
+                             --force.
+      --dry-run              Preview normal deletion from the list, or force-deletion impact, without queuing or
+                             deleting anything.
+      --force                Force-delete one version using an interactive impact preview and typed Flow API name
                              confirmation.
       --namespace=<value>    Namespace of the Flow; omit for an unmanaged Flow.
       --versions=<value>...  (required) Version number or inclusive range; repeat the flag for multiple values.
@@ -339,33 +342,54 @@ GLOBAL FLAGS
 DESCRIPTION
   Delete selected Flow versions normally, or force-delete one version with interactive confirmation.
 
-  Select versions of one Flow by API name. Use --namespace separately for a namespaced Flow. API 67.0 or later is
-  required.
+  Select versions of one Flow by API name. Use --namespace separately for a namespaced Flow. Asynchronous normal
+  deletion requires API 69.0 or later. Synchronous and force deletion use their respective API requirements.
 
   Repeat --versions to select multiple numbers or inclusive ranges, for example --versions 1 --versions 3-5.
   Comma-separated values remain supported, including when mixed with repeated flags. The selection is limited to 200
   distinct versions. Each requested version receives a result; missing or blocked versions do not remove eligible
   siblings from the request.
 
-  Normal deletion displays the exact selection and asks for confirmation when input and output are terminals. The prompt
-  defaults to no and allows 60 seconds. Use -p or --no-prompt to explicitly authorize deletion without a prompt. The
-  compatibility flags --yes and -y still work. With --json, or without an interactive terminal, the command previews
-  unless --no-prompt is specified. --dry-run always previews, including when an approval flag is also supplied.
+  Normal deletion previews the exact selection using the Flow version list and asks for confirmation when input and
+  output are terminals. The prompt defaults to no and allows 60 seconds. Use -p or --no-prompt to explicitly authorize
+  deletion without a prompt. The compatibility flags --yes and -y still work. With --json, or without an interactive
+  terminal, the command previews unless --no-prompt is specified. --dry-run always previews, including when an approval
+  flag is also supplied.
 
-  A normal preview assesses the selected versions and deletes nothing. During execution, Core checks each exact version
-  independently and reports deleted, blocked or failed. Already-deleted versions are successful acknowledgements.
-  Missing versions are never replaced, and earlier successes are not rolled back. Active, packaging, interview,
-  wait-condition, last-version and permission restrictions are evaluated by Core.
+  Without --async, approval sends one synchronous bulk-delete request containing every resolved version ID. Core checks
+  each version and returns its individual deletion result in that response. The CLI displays the per-version results and
+  returns. It does not create or poll a background job.
+
+  With --async, approval submits one BULK_DELETE job containing a JSON array of the resolved version IDs and returns its
+  job ID immediately. The job continues server-side after the CLI closes. Use 'sf flow version job report' with that ID,
+  the same target org and API version to read its status. Complete means the job finished; it does not establish each
+  version outcome. --dry-run never submits a job. JSON and noninteractive execution still require --no-prompt; otherwise
+  they preview only. --async cannot be combined with --force.
+
+  A normal preview reads each selected version's deletable flag, reason code, message and saved-interview count from the
+  list. Preview does not send a deletion or job request. HAS_INTERVIEWS is displayed as INTERVIEWS (n) using the list's
+  savedInterviewCount, including zero; the CLI does not calculate this total. Both execution modes send every resolved
+  selected ID, including versions blocked in the list. Core rechecks the versions during execution. Missing version
+  numbers remain visible and are never substituted. An execution request with no existing selected versions stops after
+  preview with exit code 1, without confirmation or a deletion request. Requests are not automatically retried.
+
+  Last-version protection and other deletion rules are enforced by Core. Preview displays the list's current result; it
+  does not simulate a different deletion policy.
 
   Value options also accept the compatible bare name/value form: target-org my-org flow MyFlow versions 1,2,4-6. Bare
   and dashed options can be mixed, including repeated versions. Supported bare names are target-org, flow, versions,
   namespace and api-version. Boolean options still require dashes. Singleton value options cannot be repeated.
 
-  The JSON result uses one versioned public structure with results, summary and blockingReasons. Prepared SDK plans are
-  not included. A completed preview exits 0 even when selected versions are blocked. Execution exits 0 when all
-  requested actions succeed, 68 for confirmed partial success, and 1 for wholly blocked, failed or unconfirmed outcomes.
-  Cancellation exits 1, invalid usage exits 2, and an actual confirmation deadline expires with exit 69. Unconfirmed
-  outcomes remain explicit and require reconciliation before another attempt; requests are not automatically retried.
+  Synchronous execution returns the customer-facing results, summary and blockingReasons from the bulk-delete response.
+  Prepared SDK plans are not included. Each version reports its own outcome and reason; one blocked version does not
+  prevent eligible versions from being deleted. Asynchronous submissions report the queued job ID and status, not
+  per-version deletion outcomes. An unresolved version is not sent; a partial asynchronous submission exits 68, and an
+  entirely unresolved selection queues nothing.
+
+  A completed preview exits 0 even when selected versions are blocked. Synchronous execution exits 0 when all requested
+  actions succeed, 68 for confirmed partial success, and 1 for wholly blocked, failed or unconfirmed outcomes.
+  Cancellation exits 1, invalid usage exits 2, and a confirmation deadline expires with exit 69. Reconcile unconfirmed
+  outcomes before another attempt.
 
   Force deletion
 
@@ -375,9 +399,11 @@ DESCRIPTION
   that force deletion can remove; Active, packaging, access, reference, incomplete evaluation and unsupported-status
   restrictions still block execution. Running or unsupported interview statuses also block execution.
 
-  Force execution always requires typing the exact Flow API name and version number. --no-prompt, --yes and -y cannot
-  bypass either prompt. The two prompts share a two-minute deadline. A mismatch or cancellation exits 1; expiration
-  exits 69. Both cases send no force-delete execution request. --dry-run only displays the impact.
+  Force deletion also preserves the last remaining version of a Flow.
+
+  Force execution always requires typing the exact Flow API name. --no-prompt, --yes and -y cannot bypass the prompt.
+  The prompt has a two-minute deadline. A mismatch or cancellation exits 1; expiration exits 69. Both cases send no
+  force-delete execution request. --dry-run only displays the impact.
 
   Force deletion abandons affected saved interviews and deletes the selected version. The saved data cannot be resumed
   or retried. Delete requires the ForceDeleteFlowVersions user permission; the CLI does not grant it. Acknowledged
@@ -393,6 +419,14 @@ EXAMPLES
 
     $ sf flow version delete --target-org my-org --flow MyFlow --versions 1-3
 
+  Queue normal deletion and check the job later:
+
+    $ sf flow version delete --target-org my-org --api-version 69.0 --flow MyFlow --versions 1,3-5 --async
+
+  Preview an asynchronous selection without submitting a job:
+
+    $ sf flow version delete --target-org my-org --api-version 69.0 --flow MyFlow --versions 1,3-5 --async --dry-run
+
   Use equivalent bare name/value pairs:
 
     $ sf flow version delete target-org my-org flow MyFlow versions 1-3
@@ -405,7 +439,7 @@ EXAMPLES
 
     $ sf flow version delete --target-org my-org --flow MyFlow --versions 2 --force --dry-run
 
-  Review force-deletion impact and type the Flow name and version to confirm:
+  Review force-deletion impact and type the Flow API name to confirm:
 
     $ sf flow version delete --target-org my-org --flow MyFlow --versions 2 --force
 ```
@@ -414,7 +448,7 @@ _See code: [src/commands/flow/version/delete.ts](https://github.com/salesforcecl
 
 ## `sf flow version job report`
 
-Report the status and per-version results of an existing Flow version job.
+Report the status of an existing Flow version job.
 
 ```
 USAGE
@@ -431,35 +465,31 @@ GLOBAL FLAGS
   --json               Format output as json.
 
 DESCRIPTION
-  Report the status and per-version results of an existing Flow version job.
+  Report the status of an existing Flow version job.
 
   Use the job ID printed when an async Flow version job is queued. Read /xds/operation/{jobId} using the authenticated
-  org and API 67.0 or later. For a finished job, also read the BackgroundOperation Status, Result and Error fields when
-  the status response omits or masks the details. This command does not poll, submit, cancel or resume jobs, or delete
-  versions.
+  org and API version. Use API 69.0 for current Flow version jobs. This command reads job status only; it does not poll,
+  submit, cancel or resume jobs, or delete versions.
 
-  Display the job ID and its actual status: Scheduled, Running, Complete or Error. Scheduled and Running return an empty
-  versions array; run this command again later for a new snapshot. Closing the CLI does not cancel the server job.
+  Display the job ID, status, target org and API version. Status is Scheduled, Running, Complete or Error. Run this
+  command again later for a new snapshot. Closing the CLI does not cancel the server job.
 
-  For Complete and Error jobs, display each stored version outcome (DELETED, BLOCKED, FAILED or NOT ASSESSED) and its
-  reason. A Complete job can include versions that weren't deleted. When the job is Error, display its stored error text
-  as well. Report selection limits and truncated results as warnings; missing results never imply successful deletion.
+  Complete means the job finished. It does not establish whether individual versions were deleted, blocked or failed.
+  The command does not read or display the background-operation result.
 
-  Exit 0 for a successful report showing Scheduled, Running or Complete. Exit 1 when the job reports Error, a required
-  read fails, or a response cannot be validated. Missing or invalid command arguments exit 2. A 404 can mean that the ID
-  is missing, invalid or inaccessible; it is not evidence that a job completed or was cancelled.
+  Exit 0 for a successful report showing Scheduled, Running or Complete. Exit 1 when the job reports Error, the status
+  read fails, or the response status cannot be validated. Missing or invalid command arguments exit 2. A 404 can mean
+  that the ID is missing, invalid or inaccessible; it is not evidence that a job completed or was cancelled.
 
-  Use --json for automation. The result includes jobId, jobStatus, error, truncated and versions, plus warnings, notes,
-  targetOrg and apiVersion. Each version has flowApiName, versionId, outcome and reason. Missing Flow names and reasons
-  are null. The status field remains an alias of jobStatus for compatibility. The standard JSON envelope status is the
-  command exit code.
+  Use --json for automation. The report contains jobId, status, targetOrg and apiVersion. The standard JSON envelope
+  status is the command exit code.
 
 EXAMPLES
   Check a job using the ID returned by async prune:
 
     $ sf flow version job report --target-org my-org --api-version 69.0 --job-id 08P000000000001
 
-  Return the current status and stored version results as JSON:
+  Return the current job status as JSON:
 
     $ sf flow version job report --target-org my-org --api-version 69.0 --job-id 08P000000000001 --json
 ```
@@ -497,8 +527,10 @@ DESCRIPTION
 
   For each version, show Version, Status, Flow Version Name, Created, Last Modified, Created By, Age, Run in Mode, API
   Version, Capacity Category, Log Metrics to Data Cloud, Paused, Failed, Autosaved, Saved Interviews, Deletable and
-  Reason. The one-Flow table keeps all columns; long text wraps within its column. Age is Core's returned ageDays value,
-  and the Flow header keeps its full version count and limit.
+  Reason. The one-Flow view groups all information for each version into a labeled text block. Dividers separate
+  versions, with the latest version first. Deletion eligibility, blocking reasons, and nonzero saved interview totals
+  are emphasized. Text labels remain readable without color. Values are not truncated. Age is Core's returned ageDays
+  value, and the Flow header keeps its full version count and limit.
 
   Read each count directly from the list API. Saved Interviews is the server's savedInterviewCount, not a total
   calculated in the CLI. HAS_INTERVIEWS displays as INTERVIEWS (n), including INTERVIEWS (0) when a different persisted
@@ -541,23 +573,23 @@ Preview or execute retention cleanup for one Flow or all Flows in an org.
 
 ```
 USAGE
-  $ sf flow version prune -o <value> [--json] [--flags-dir <value>] [--api-version <value>] [-f <value> | --all]
-    [--keep-latest <value>] [--older-than <value>] [--dry-run] [--execute] [-p]
+  $ sf flow version prune -o <value> [--json] [--flags-dir <value>] [--api-version <value>] [-f <value> | ]
+    [--keep-latest <value>] [--older-than <value>] [--dry-run] [--async] [-p]
 
 FLAGS
-  -f, --flow=<value>         Fully qualified Flow API name; choose --flow or --all.
+  -f, --flow=<value>         Flow API name; required for synchronous prune.
   -o, --target-org=<value>   (required) Username or alias of the target org. Not required if the `target-org`
                              configuration variable is already set.
-  -p, --no-prompt            Approve deletion of the exact cleanup candidates without prompting; --yes and -y remain
+  -p, --no-prompt            Approve synchronous cleanup or an async server job without prompting; --yes and -y remain
                              compatibility aliases.
-      --all                  Evaluate every Flow in the org, after paging the complete C1 catalog.
       --api-version=<value>  Override the api version used for api requests made by this command
-      --dry-run              Preview the retention plan without deletion; overrides execution and approval flags, and is
-                             the default.
-      --execute              Request interactive confirmation; with JSON or no terminal, preview unless --no-prompt is
-                             supplied.
-      --keep-latest=<value>  [default: 5] Number of latest versions to keep by version number (at least 1; default 5).
-      --older-than=<value>   [default: 90d] Minimum age in UTC days, such as 90d (inclusive; default 90d).
+      --async                Queue one server prune job after confirmation and return its job ID; uses Created Date and
+                             server keep default 1 when omitted.
+      --dry-run              Preview without deletion or job submission; overrides execution and approval flags.
+      --keep-latest=<value>  [default: 5] Number of latest versions to keep (at least 1); default 5 synchronously,
+                             server default 1 with --async when omitted.
+      --older-than=<value>   [default: 90d] Age cutoff such as 90d (default 90d); Last Modified Date synchronously,
+                             Created Date with --async.
 
 GLOBAL FLAGS
   --flags-dir=<value>  Import flag values from a directory.
@@ -566,46 +598,56 @@ GLOBAL FLAGS
 DESCRIPTION
   Preview or execute retention cleanup for one Flow or all Flows in an org.
 
-  Defaults to a preview. Core's C1 list is paged in full, without status, age or deletable filters, before the CLI
-  applies the retention policy. No new backend endpoint is required. Use API 67.0 or later and a Core server that
-  returns statusChangeDate. A server omitting that field produces an actionable error rather than guessing a rollback
-  version.
+  Delete old inactive versions of one Flow. The command keeps the Active version, the latest N by version number
+  (default 5), and versions last modified within the --older-than period (default 90d). Versions exactly at the age
+  cutoff are kept. Missing Last Modified Date never makes a version a cleanup candidate. This command never
+  force-deletes.
 
-  Keep the Active version, the latest N by version number (default 5), and the Obsolete version with the newest
-  statusChangeDate. A null timestamp never wins over a real timestamp. As a conservative interim rule, keep every
-  version tied at the newest timestamp; when all Obsolete timestamps are null, keep all Obsolete versions. Packaging can
-  stamp statusChangeDate, so this rule is not proof of the historical previous activation. Do not substitute
-  lastModifiedDate for activation history. This interim rule is distinct from the production B1 rule, which uses Last
-  Modified Date and protects Active plus the latest N. The client will adopt shared B1 selection after its contract is
-  agreed.
+  The command reads the complete unfiltered Core list before applying retention. Only old, unprotected versions that the
+  list marks deletable are sent to the existing deletion-assessment endpoint. Versions already blocked by the list, and
+  versions whose eligibility could not be read, remain visible and are not promoted by a later passing assessment. Each
+  version is handled independently. A blocked version remains in the org and does not prevent eligible versions from
+  being deleted.
 
-  Only inactive versions outside those protections, old enough according to Core's ageDays (default at least 90 UTC
-  days), and marked PASS/deletable by Core are candidates. ERROR is not deletable. Incomplete catalogs or missing
-  required policy metadata do not authorize deletion.
+  By default, an interactive invocation shows the preview and asks for confirmation. Deleted versions cannot be
+  restored. To skip the confirmation, use --no-prompt (or -p). With --json, or without interactive input and output
+  terminals, the command shows only the preview unless --no-prompt is supplied. An explicit --dry-run always prevents
+  deletion, even with approval flags. Confirmation defaults to no and allows 60 seconds.
 
-  Use --execute for an interactive confirmation, which defaults to no and allows 60 seconds. Use --no-prompt (or -p) to
-  approve the exact cleanup selection without prompting. The previous --yes and -y spellings remain compatibility
-  aliases. Without either execution option, nothing is deleted, even in an interactive terminal. With --json or without
-  interactive input and output terminals, --execute acts as a preview unless --no-prompt is also specified. An explicit
-  --dry-run always previews, including when approval or execution flags are supplied.
+  Execution preserves the exact approved version IDs. Before deletion, the CLI re-reads the complete Flow catalog and
+  checks identity, protections and Last Modified Date again. It can remove versions from the approved selection, but
+  cannot add or substitute a version. Core performs its final per-version checks during deletion. An unconfirmed
+  deletion outcome stops further mutations. The CLI reads the list again after execution to report the actual remaining
+  version count; if that read fails, acknowledged deletion results are preserved and the count is unavailable.
 
-  Execution preserves the exact previewed version IDs. Each candidate goes through the C2 normal-delete service: current
-  list-based identity, a fresh complete C1 retention check, and then the Core bulk-delete POST if the same exact version
-  is still a cleanup candidate. Core performs mutation-time checks and returns its per-version outcome, reason and
-  message. Known blocked and failed items do not stop eligible siblings. An unconfirmed deletion outcome or org-context
-  change stops later mutations. Client checks cannot atomically reserve retention state against other writers. No force
-  deletion, reference removal or interview abandonment is performed.
+  JSON uses the standard sf envelope with per-version results, summary, blockingReasons and the retention rule. A
+  completed preview exits 0, even with blocked versions. Success exits 0, failure or cancellation exits 1, invalid usage
+  exits 2, partial success exits 68, and confirmation timeout exits 69.
 
-  JSON contract 3 returns results, summary, per-version blockingReasons, rule, impact and warnings. Internal prepared
-  plans and deletion-service objects are not returned. A completed preview or successful execution exits 0. Wholly
-  blocked, failed, uncertain or cancelled execution exits 1. Invalid usage exits 2, partial success exits 68, and an
-  actual confirmation timeout exits 69. The standard JSON envelope status mirrors the exit code. Protected versions are
-  reported as kept, and preview rows never count as successful deletions.
+  With --async, show the existing CLI prune preview before requesting confirmation, then queue one server PRUNE job
+  instead of running the synchronous per-Flow delete. The async preview preserves the existing interim rollback rule: it
+  also keeps the Obsolete version with the newest statusChangeDate, including tied or undated rollback candidates
+  conservatively. Omitted --keep-latest is omitted from the job request and uses the server default of 1; an explicit
+  value is sent unchanged. The server uses Created Date for --older-than (default 90d). These server rules can select a
+  different set from the observed CLI preview, which uses Last Modified Date, default keep 5 and interim rollback
+  protection. The confirmation displays the server policy separately. Core owns final candidate selection and execution
+  for the entire requested scope when the job runs.
+
+  Async --dry-run, or JSON/nonterminal use without --no-prompt, stops at the existing CLI prune preview, with no queue
+  prompt or job POST. This is not an assessment of the server job's exact future candidates. After Core acknowledges the
+  submission, async execution prints the job ID and returns successfully without polling or listing remaining versions.
+  A successful submission means the job was queued, not that deletion completed. The server job continues after the CLI
+  exits. A failed or interrupted submission never automatically resubmits the job. With --json, async report contract 1
+  returns outcome queued, the CLI preview, job identity, submission state and server policy in the standard JSON
+  envelope. No per-version deletion acknowledgements are inferred; versions remains null.
+
+  To check the saved job ID later without polling or submitting another job, use flow version job report --target-org
+  <org> --api-version 67.0 --job-id <id>. Add --json for automation.
 
 EXAMPLES
   Preview one Flow using the default keep count and age:
 
-    $ sf flow version prune --target-org my-org --flow MyFlow
+    $ sf flow version prune --target-org my-org --flow MyFlow --dry-run
 
   Preview an explicit retention rule:
 
@@ -613,11 +655,19 @@ EXAMPLES
 
   Review and confirm interactively:
 
-    $ sf flow version prune --target-org my-org --flow MyFlow --execute
+    $ sf flow version prune --target-org my-org --flow MyFlow
 
-  Explicitly authorize org-wide cleanup and return JSON:
+  Prune one Flow without prompting and return JSON:
 
-    $ sf flow version prune --target-org my-org --all --keep-latest 5 --older-than 90d --no-prompt --json
+    $ sf flow version prune --target-org my-org --flow MyFlow --keep-latest 5 --older-than 90d --no-prompt --json
+
+  Queue a server prune job after confirmation and return its job ID:
+
+    $ sf flow version prune --target-org my-org --flow MyFlow --keep-latest 5 --older-than 90d --async
+
+  Preview org-wide retention cleanup without queuing a job:
+
+    $ sf flow version prune --target-org my-org --all --async --dry-run
 ```
 
 _See code: [src/commands/flow/version/prune.ts](https://github.com/salesforcecli/plugin-flow/blob/v2.0.2/src/commands/flow/version/prune.ts)_

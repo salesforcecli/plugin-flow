@@ -17,7 +17,6 @@
 import { stripVTControlCharacters } from 'node:util';
 import { Messages } from '@salesforce/core';
 import type { FlowVersionPruneJobStatus } from '@salesforce/flow-node';
-import { Ux } from '@salesforce/sf-plugins-core';
 
 Messages.importMessagesDirectoryFromMetaUrl(import.meta.url);
 const messages = Messages.loadMessages('@salesforce/plugin-flow', 'flow.version.job.report');
@@ -36,45 +35,64 @@ export type ParsedFlowVersionJobResult = {
   notes: string[];
 };
 
-export type FlowVersionJobReport = ParsedFlowVersionJobResult & {
+export type FlowVersionJobReport = {
   jobId: string;
-  jobStatus: FlowVersionPruneJobStatus;
-  /** Compatibility alias for the original status-only report. */
   status: FlowVersionPruneJobStatus;
-  error: string | null;
   targetOrg: string;
   apiVersion: string;
 };
 
-const versionLine = /^(\S+) ([A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?) (NOT ASSESSED|DELETED|BLOCKED|FAILED)(?: (\S+))?$/;
+const versionIdPattern = '[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?';
+const pruneVersionLine = new RegExp(`^(\\S+) (${versionIdPattern}) (NOT ASSESSED|DELETED|BLOCKED|FAILED)(?: (.*))?$`);
+const deleteVersionLine = new RegExp(
+  `^(DELETE) (${versionIdPattern}(?:,${versionIdPattern})*) (DELETED|BLOCKED|FAILED)(?: (.*))?$`
+);
+const bulkDeleteLine = new RegExp(`^BULK_DELETE (${versionIdPattern})(?: (.*))?$`);
 const selectionWarning = 'PRUNE selection stopped before every version was read';
 const selectionLimitWarning = 'PRUNE stopped after 500 versions; run the job again for the rest';
 const noVersions = 'PRUNE selected no versions';
 const truncationMarker = 'result truncated';
-// Only used to recognize a final reason cut in half by Core's character limit.
-// Complete lines retain their server reason codes without applying deletion policy here.
-const completeReasons = new Set([
-  'NOT_FOUND',
-  'INSUFFICIENT_PERMISSION',
-  'DIFFERENT_FLOW',
-  'ACTIVE_VERSION',
-  'STATUS_NOT_DELETABLE',
-  'PACKAGED_VERSION',
-  'HAS_INTERVIEWS',
-  'HAS_WAIT_CONDITIONS',
-  'LAST_VERSION',
-  'DELETE_ERROR',
-  'OPERATIONAL',
-]);
 const text = (value: string): string => stripVTControlCharacters(value).replace(/[\p{Cc}\p{Cf}]/gu, ' ');
+const reasonText = (value: string | undefined): string | null => (value?.trim() ? value : null);
+
+const parseVersionLine = (line: string): FlowVersionJobVersionResult[] | undefined => {
+  if (line.startsWith('BULK_DELETE ')) {
+    const match = bulkDeleteLine.exec(line);
+    if (!match) return undefined;
+    return [
+      {
+        flowApiName: null,
+        versionId: match[1],
+        outcome: 'FAILED',
+        reason: reasonText(match[2]?.replace(/^(?:FAILED|BLOCKED|DELETED|ERROR)(?: |$)/, '')),
+      },
+    ];
+  }
+  const match = (line.startsWith('DELETE ') ? deleteVersionLine : pruneVersionLine).exec(line);
+  if (!match) return undefined;
+  const [, source, versionIds, outcome, reason] = match;
+  const versionIdsList = versionIds.split(',');
+  if (versionIdsList.length > 1 && outcome !== 'FAILED') return undefined;
+  return versionIdsList.map((versionId) => ({
+    flowApiName: source === 'DELETE' ? null : source,
+    versionId,
+    outcome: outcome as FlowVersionJobVersionResult['outcome'],
+    reason: reasonText(reason),
+  }));
+};
 
 /** Parse only explicit Core facts. Job completion never supplies a missing version outcome. */
-export const parseFlowVersionJobResult = (result: string | null): ParsedFlowVersionJobResult => {
+export const parseFlowVersionJobResult = (
+  result: string | null,
+  status?: FlowVersionPruneJobStatus
+): ParsedFlowVersionJobResult => {
   const parsed: ParsedFlowVersionJobResult = { truncated: false, versions: [], warnings: [], notes: [] };
-  const lines = (result ?? '').trimEnd().split(/\r?\n/);
+  if (status === 'Scheduled' || status === 'Running') return parsed;
+  const lines = (result ?? '').split(/\r?\n/).filter((line) => line.trim().length > 0);
+  if (lines.length === 0 && (status === 'Complete' || status === 'Error'))
+    parsed.notes.push(messages.getMessage('noVersionLines'));
   parsed.truncated = lines.at(-1) === truncationMarker;
-  for (const [index, line] of lines.entries()) {
-    if (line.length === 0) continue;
+  for (const line of lines) {
     if (line === selectionWarning || line === selectionLimitWarning || line === truncationMarker) {
       parsed.warnings.push(line);
       continue;
@@ -83,63 +101,24 @@ export const parseFlowVersionJobResult = (result: string | null): ParsedFlowVers
       parsed.notes.push(line);
       continue;
     }
-    const match = versionLine.exec(line);
-    const reason = match?.[4];
-    const incompleteReason =
-      parsed.truncated && index === lines.length - 2 && reason !== undefined && !completeReasons.has(reason);
-    if (!match || incompleteReason) {
+    const versions = parseVersionLine(line);
+    if (!versions) {
       // Core can truncate within a line. Keep that text visible without fabricating a version result.
       parsed.warnings.push(messages.getMessage('unrecognizedResultLine', [line]));
       continue;
     }
-    const [, source, versionId, outcome] = match;
-    parsed.versions.push({
-      flowApiName: source === 'DELETE' || source === 'BULK_DELETE' ? null : source,
-      versionId,
-      outcome: outcome as FlowVersionJobVersionResult['outcome'],
-      reason: reason ?? null,
-    });
+    parsed.versions.push(...versions);
   }
   return parsed;
 };
 
-/** Console and JSON use the same report; only console rendering removes terminal controls. */
+/** Completion describes the job, not the outcome of any selected version. */
 export const formatFlowVersionJobReport = (report: FlowVersionJobReport): string => {
   const lines = [
     messages.getMessage('title'),
     messages.getMessage('job', [text(report.jobId)]),
-    messages.getMessage('status', [report.jobStatus]),
+    messages.getMessage('status', [report.status]),
     messages.getMessage('target', [text(report.targetOrg), text(report.apiVersion)]),
   ];
-  if (report.jobStatus === 'Error')
-    lines.push(
-      '',
-      messages.getMessage('jobError', [
-        text(report.error?.trim() ? report.error : messages.getMessage('missingJobError')),
-      ])
-    );
-  if (report.versions.length > 0) {
-    const ux = new Ux({ jsonEnabled: false });
-    lines.push(
-      '',
-      ux.makeTable({
-        data: report.versions.map((version) => ({
-          flowApiName: text(version.flowApiName ?? ''),
-          versionId: version.versionId,
-          outcome: version.outcome,
-          reason: text(version.reason ?? ''),
-        })),
-        columns: [
-          { key: 'flowApiName', name: messages.getMessage('columns.flow'), overflow: 'wrap' },
-          { key: 'versionId', name: messages.getMessage('columns.version'), overflow: 'wrap' },
-          { key: 'outcome', name: messages.getMessage('columns.outcome'), overflow: 'wrap' },
-          { key: 'reason', name: messages.getMessage('columns.reason'), overflow: 'wrap' },
-        ],
-        overflow: 'wrap',
-      })
-    );
-  }
-  for (const note of report.notes) lines.push('', text(note));
-  for (const warning of report.warnings) lines.push('', messages.getMessage('warning', [text(warning)]));
   return `\n${lines.join('\n')}\n`;
 };

@@ -1,18 +1,18 @@
 # summary
 
-Report the status and per-version results of an existing Flow version job.
+Report the status of an existing Flow version job.
 
 # description
 
-Use the job ID printed when an async Flow version job is queued. Read /xds/operation/{jobId} using the authenticated org and API 67.0 or later. For a finished job, also read the BackgroundOperation Status, Result and Error fields when the status response omits or masks the details. This command does not poll, submit, cancel or resume jobs, or delete versions.
+Use the job ID printed when an async Flow version job is queued. Read /xds/operation/{jobId} using the authenticated org and API version. Use API 69.0 for current Flow version jobs. This command reads job status only; it does not poll, submit, cancel or resume jobs, or delete versions.
 
-Display the job ID and its actual status: Scheduled, Running, Complete or Error. Scheduled and Running return an empty versions array; run this command again later for a new snapshot. Closing the CLI does not cancel the server job.
+Display the job ID, status, target org and API version. Status is Scheduled, Running, Complete or Error. Run this command again later for a new snapshot. Closing the CLI does not cancel the server job.
 
-For Complete and Error jobs, display each stored version outcome (DELETED, BLOCKED, FAILED or NOT ASSESSED) and its reason. A Complete job can include versions that weren't deleted. When the job is Error, display its stored error text as well. Report selection limits and truncated results as warnings; missing results never imply successful deletion.
+Complete means the job finished. It does not establish whether individual versions were deleted, blocked or failed. The command does not read or display the background-operation result.
 
-Exit 0 for a successful report showing Scheduled, Running or Complete. Exit 1 when the job reports Error, a required read fails, or a response cannot be validated. Missing or invalid command arguments exit 2. A 404 can mean that the ID is missing, invalid or inaccessible; it is not evidence that a job completed or was cancelled.
+Exit 0 for a successful report showing Scheduled, Running or Complete. Exit 1 when the job reports Error, the status read fails, or the response status cannot be validated. Missing or invalid command arguments exit 2. A 404 can mean that the ID is missing, invalid or inaccessible; it is not evidence that a job completed or was cancelled.
 
-Use --json for automation. The result includes jobId, jobStatus, error, truncated and versions, plus warnings, notes, targetOrg and apiVersion. Each version has flowApiName, versionId, outcome and reason. Missing Flow names and reasons are null. The status field remains an alias of jobStatus for compatibility. The standard JSON envelope status is the command exit code.
+Use --json for automation. The report contains jobId, status, targetOrg and apiVersion. The standard JSON envelope status is the command exit code.
 
 # examples
 
@@ -20,7 +20,7 @@ Use --json for automation. The result includes jobId, jobStatus, error, truncate
 
   <%= config.bin %> <%= command.id %> --target-org my-org --api-version 69.0 --job-id 08P000000000001
 
-- Return the current status and stored version results as JSON:
+- Return the current job status as JSON:
 
   <%= config.bin %> <%= command.id %> --target-org my-org --api-version 69.0 --job-id 08P000000000001 --json
 
@@ -44,34 +44,10 @@ Job ID: %s
 
 Status: %s
 
-# jobError
-
-Job error: %s
-
-# missingJobError
-
-No error text was stored by the server.
-
-# warning
-
-Warning: %s
-
 # unrecognizedResultLine
 
 Unrecognized job result line: %s
 
-# columns.flow
+# noVersionLines
 
-Flow
-
-# columns.version
-
-Version ID
-
-# columns.outcome
-
-Outcome
-
-# columns.reason
-
-Reason
+The job stored no per-version lines.

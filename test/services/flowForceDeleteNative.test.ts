@@ -292,7 +292,7 @@ describe('C6 force deletion through the installed authenticated Connection', () 
         { definitionId, versionId, flowName: 'Unit_Flow', namespace: null, versionNumber: 1, status: 'Draft' },
         {
           definitionId,
-          versionId: '301000000000002AAA',
+          versionId: '301xx000003Ga9DAAS',
           flowName: 'Unit_Flow',
           namespace: null,
           versionNumber: 2,

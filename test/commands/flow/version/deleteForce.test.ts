@@ -36,7 +36,7 @@ import {
 import { ForceDeleteConfirmationPrompt } from '../../../../src/ux/forceDeleteConfirmation.js';
 import { ConfirmationPrompt } from '../../../../src/ux/confirmation.js';
 import { ConfirmationTimeoutError } from '../../../../src/ux/confirmationTimeout.js';
-import { type FlowVersionMutationReport } from '../../../../src/reporters/flowVersionMutationReport.js';
+import { type FlowVersionCommandResult } from '../../../../src/reporters/flowVersionPublicReport.js';
 
 const schema = JSON.parse(
   readFileSync(new URL('../../../../schemas/flow-version-delete.json', import.meta.url), 'utf8')
@@ -101,9 +101,9 @@ const resultFixture = (plan: FlowVersionForceDeletePlan): FlowVersionForceDelete
   error: null,
 });
 
-const runForce = async (args: string[]): Promise<FlowVersionMutationReport> => {
+const runForce = async (args: string[]): Promise<FlowVersionCommandResult> => {
   const result = await FlowVersionDelete.run(args);
-  if (result.mode !== 'FORCE') throw new Error('A force command routed to normal deletion.');
+  if ('mode' in result) throw new Error('Expected a synchronous force-delete report.');
   return result;
 };
 
@@ -193,14 +193,9 @@ describe('flow version delete --force command', () => {
     expect(
       preview.calledOnceWithExactly({ flowName: 'Invoice_Approval', versionNumber: 2, namespace: undefined })
     ).to.equal(true);
-    expect(report).to.include({
-      mode: 'FORCE',
-      contractVersion: '3',
-      dryRun: true,
-      outcome: 'previewed',
-      confirmed: false,
-    });
-    expect(report.execution).to.equal(null);
+    expect(report).to.include({ flow: 'Invoice_Approval', dryRun: true });
+    expect(report.results[0]).not.to.have.property('outcome');
+    expect(report).not.to.have.property('execution');
     expect(report).not.to.have.property('plan');
     expect(
       confirm.called ||
@@ -290,7 +285,7 @@ describe('flow version delete --force command', () => {
     const report = await runForce([...args, '--yes']);
     expect(plan.impact.deletable).to.equal(false);
     expect(confirm.calledOnce).to.equal(true);
-    expect(report.outcome).to.equal('cancelled');
+    expect(execute.called).to.equal(false);
     expect(execute.called).to.equal(false);
     expect(log.firstCall.args[0])
       .to.include('PAUSED_INTERVIEWS (2)')
@@ -304,7 +299,6 @@ describe('flow version delete --force command', () => {
     ).to.equal(true);
     expect(confirm.firstCall.args[0]).to.include({
       flowApiName: 'Invoice_Approval',
-      versionNumber: 2,
       ms: 120_000,
       output: process.stdout,
     });
@@ -339,12 +333,13 @@ describe('flow version delete --force command', () => {
       '--dry-run',
     ]);
     expect(getConnection.calledOnceWithExactly('67.0')).to.equal(true);
-    expect(report.mode).to.equal('FORCE');
+    expect(report.flow).to.equal('Invoice_Approval');
     expect(preview.firstCall.args[0]).to.include({ versionNumber: 2 });
   });
 
   for (const code of [
     'ACTIVE_VERSION',
+    'LAST_VERSION',
     'PACKAGED_VERSION',
     'LATEST_PACKAGED_VERSION',
     'INSUFFICIENT_ACCESS',
@@ -365,7 +360,7 @@ describe('flow version delete --force command', () => {
       plan.impact.reasons = [{ code, message: `Backend ${code}`, count: null, relatedResources: [] }];
       plan.executionBlockers = [{ code, message: `Backend ${code}` }];
       const report = await runForce(args);
-      expect(report.outcome).to.equal('blocked');
+      expect(report.results[0].outcome).to.equal('blocked');
       expect(process.exitCode).to.equal(1);
       expect(confirm.called || execute.called || normalPlan.called || normalExecute.called || request.called).to.equal(
         false
@@ -381,9 +376,10 @@ describe('flow version delete --force command', () => {
     plan.impact.interviewCountLowerBound = 19;
     plan.executionBlockers = [{ code: 'EVALUATION_FAILED', message: 'Evaluation incomplete.' }];
     const report = await runForce([...args, '--dry-run']);
-    expect(report.outcome).to.equal('previewed');
-    expect(report.impact!.interviewCountLowerBound).to.equal(19);
-    expect(report.impact!.evaluationComplete).to.equal(false);
+    expect(execute.called).to.equal(false);
+    expect(plan.impact.interviewCountLowerBound).to.equal(19);
+    expect(log.firstCall.args[0]).to.include('Interview count lower bound: 19');
+    expect(plan.impact.evaluationComplete).to.equal(false);
     expect(process.exitCode).to.equal(0);
     expect(confirm.called || execute.called).to.equal(false);
     expect(validateReport(report), JSON.stringify(validateReport.errors)).to.equal(true);
@@ -396,9 +392,11 @@ describe('flow version delete --force command', () => {
     expect(execute.firstCall.args[0]).to.equal(plan);
     const options = execute.firstCall.args[1] as NonNullable<Parameters<FlowVersionForceDeleteService['execute']>[1]>;
     expect(options.signal).to.be.instanceOf(AbortSignal);
-    expect(report).to.include({ confirmed: true, outcome: 'succeeded' });
-    expect(confirm.firstCall.args[0]).to.include({ flowApiName: 'Invoice_Approval', versionNumber: 2 });
-    expect(report.execution?.interviewIds).to.deep.equal(['0Fo000000000001', '0Fo000000000002']);
+    expect(report.results[0].outcome).to.equal('succeeded');
+    expect(confirm.firstCall.args[0]).to.include({ flowApiName: 'Invoice_Approval' });
+    expect(confirm.firstCall.args[0]).not.to.have.property('versionNumber');
+    expect(confirm.firstCall.args[0]).not.to.have.property('versionMessage');
+    expect(result.interviewIds).to.deep.equal(['0Fo000000000001', '0Fo000000000002']);
     expect(process.exitCode).to.equal(0);
     expect(cancel.calledOnceWithExactly(plan)).to.equal(true);
     expect(normalPlan.called || normalExecute.called || normalConfirm.called || request.called).to.equal(false);
@@ -427,14 +425,14 @@ describe('flow version delete --force command', () => {
     expect(log.getCalls().some((call) => String(call.args[0]).includes('IN_PROGRESS'))).to.equal(true);
     expect(confirm.firstCall.args[0]).to.include({ output: process.stdout });
     expect(logToStderr.called || logJson.called).to.equal(false);
-    expect(report.outcome).to.equal('succeeded');
+    expect(report.summary.succeeded).to.equal(1);
     expect(execute.firstCall.args[0]).to.equal(plan);
   });
 
   it('returns timeout 69 only for an actual typed-confirmation deadline', async () => {
     confirm.rejects(new ConfirmationTimeoutError());
-    const report = await runForce(args);
-    expect(report.outcome).to.equal('timed_out');
+    await runForce(args);
+    expect(execute.called).to.equal(false);
     expect(process.exitCode).to.equal(69);
     expect(execute.called).to.equal(false);
     expect(cancel.calledOnceWithExactly(plan)).to.equal(true);
@@ -454,7 +452,7 @@ describe('flow version delete --force command', () => {
       });
       confirm.resolves(true);
       const report = await runForce(args);
-      expect(report.outcome).to.equal(state.toLowerCase());
+      expect(report.results[0].outcome).to.equal(state === 'UNKNOWN' ? 'unconfirmed' : state.toLowerCase());
       expect(process.exitCode).to.equal(1);
       expect(preview.calledOnce && execute.calledOnce && confirm.calledOnce).to.equal(true);
       expect(log.lastCall.args[0])
@@ -527,12 +525,12 @@ describe('flow version delete --force command', () => {
       message: 'More scheduled work exists.',
       relatedResources: [{ id: 'scheduled-unit', name: 'Invoice reminder' }],
     });
-    const report = await runForce([...args, '--dry-run']);
+    await runForce([...args, '--dry-run']);
     const internal: FlowVersionForceDeleteCommandReport = {
       contractVersion: '1',
       mode: 'FORCE',
-      targetOrg: report.targetOrg,
-      apiVersion: report.apiVersion,
+      targetOrg: 'poc@example.com',
+      apiVersion: '67.0',
       dryRun: true,
       confirmed: false,
       confirmationMethod: null,
@@ -560,12 +558,12 @@ describe('flow version delete --force command', () => {
   it('sanitizes terminal controls without altering structured server values', async () => {
     plan.impact.reasons[0].message = 'A server message\u001b[31m\n';
     plan.impact.interviews[0].label = 'Interview\u001b[31m\n';
-    const report = await runForce([...args, '--dry-run']);
+    await runForce([...args, '--dry-run']);
     const internal: FlowVersionForceDeleteCommandReport = {
       contractVersion: '1',
       mode: 'FORCE',
-      targetOrg: report.targetOrg,
-      apiVersion: report.apiVersion,
+      targetOrg: 'poc@example.com',
+      apiVersion: '67.0',
       dryRun: true,
       confirmed: false,
       confirmationMethod: null,
@@ -575,7 +573,7 @@ describe('flow version delete --force command', () => {
     };
     const rendered = formatVersionForceDeleteReport(internal);
     expect(rendered).not.to.include('\u001b');
-    expect(report.impact!.interviews[0].label).to.equal('Interview\u001b[31m\n');
+    expect(plan.impact.interviews[0].label).to.equal('Interview\u001b[31m\n');
   });
 
   it('rejects unexpected report fields and fake success through its JSON schema', async () => {

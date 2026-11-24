@@ -308,8 +308,8 @@ const retentionRow = (flow: string, definitionId: string, version: RetentionVers
       ? 'error'
       : 'delete',
   outcome: null,
-  reasonCode: version.reasonCode,
-  message: version.message,
+  reasonCode: version.assessment ? version.assessment.reasonCode : version.reasonCode,
+  message: version.assessment ? version.assessment.message : version.message,
   blockingReasons:
     version.disposition === 'BLOCKED' ? version.reasons.map((reason) => ({ ...reason, count: null })) : [],
   error:

@@ -37,7 +37,7 @@ export type FlowVersionForceDeleteCommandReport = {
   apiVersion: string;
   dryRun: boolean;
   confirmed: boolean;
-  confirmationMethod: 'TYPED_FLOW_AND_VERSION' | null;
+  confirmationMethod: 'TYPED_FLOW_NAME' | null;
   outcome: FlowVersionForceDeleteResult['state'] | 'PREVIEWED' | 'CANCELLED' | 'TIMED_OUT';
   plan: FlowVersionForceDeletePlan;
   deletion: FlowVersionForceDeleteResult | null;
@@ -193,9 +193,7 @@ export const runForceVersionDeletion = async (
     try {
       confirmed = await new ForceDeleteConfirmationPrompt().confirm({
         flowApiName,
-        versionNumber: plan.versionNumber,
         flowNameMessage: messages.getMessage('forceConfirmFlow', [flowApiName]),
-        versionMessage: messages.getMessage('forceConfirmVersion', [plan.versionNumber]),
         ms: 120_000,
         output: process.stdout,
       });
@@ -214,7 +212,7 @@ export const runForceVersionDeletion = async (
     }
     assertForceDeleteTerminal(input.json);
     report.confirmed = true;
-    report.confirmationMethod = 'TYPED_FLOW_AND_VERSION';
+    report.confirmationMethod = 'TYPED_FLOW_NAME';
     const controller = new AbortController();
     const interrupt = (): void => controller.abort();
     process.once('SIGINT', interrupt);

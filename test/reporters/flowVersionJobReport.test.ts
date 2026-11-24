@@ -26,12 +26,9 @@ const secondVersion = '301000000000002AAA';
 const thirdVersion = '301000000000003';
 const fourthVersion = '301000000000004AAA';
 
-const report = (result: string | null, overrides: Partial<FlowVersionJobReport> = {}): FlowVersionJobReport => ({
-  ...parseFlowVersionJobResult(result),
+const report = (overrides: Partial<FlowVersionJobReport> = {}): FlowVersionJobReport => ({
   jobId: '08P000000000001',
-  jobStatus: 'Complete',
   status: 'Complete',
-  error: null,
   targetOrg: 'job-report-unit@example.invalid',
   apiVersion: '69.0',
   ...overrides,
@@ -65,22 +62,76 @@ describe('Flow version job stored result parser', () => {
     });
   });
 
-  it('treats DELETE and BULK_DELETE as Core source labels rather than Flow names or outcomes', () => {
+  it('parses normal DELETE outcomes and preserves complete free-text reasons', () => {
     const result = parseFlowVersionJobResult(
       [
         `DELETE ${firstVersion} DELETED`,
-        `DELETE ${secondVersion} BLOCKED ACTIVE_VERSION`,
-        `DELETE ${thirdVersion} FAILED DELETE_ERROR`,
-        `BULK_DELETE ${fourthVersion} FAILED NOT_FOUND`,
-        `BULK_DELETE ${firstVersion} BLOCKED INSUFFICIENT_PERMISSION`,
+        `DELETE ${secondVersion} BLOCKED This is the active version.`,
+        `DELETE ${thirdVersion} FAILED Database request failed: try again later.  `,
       ].join('\n')
     );
     expect(result.versions).to.deep.equal([
       { flowApiName: null, versionId: firstVersion, outcome: 'DELETED', reason: null },
-      { flowApiName: null, versionId: secondVersion, outcome: 'BLOCKED', reason: 'ACTIVE_VERSION' },
-      { flowApiName: null, versionId: thirdVersion, outcome: 'FAILED', reason: 'DELETE_ERROR' },
-      { flowApiName: null, versionId: fourthVersion, outcome: 'FAILED', reason: 'NOT_FOUND' },
-      { flowApiName: null, versionId: firstVersion, outcome: 'BLOCKED', reason: 'INSUFFICIENT_PERMISSION' },
+      {
+        flowApiName: null,
+        versionId: secondVersion,
+        outcome: 'BLOCKED',
+        reason: 'This is the active version.',
+      },
+      {
+        flowApiName: null,
+        versionId: thirdVersion,
+        outcome: 'FAILED',
+        reason: 'Database request failed: try again later.  ',
+      },
+    ]);
+    expect(result.warnings).to.deep.equal([]);
+  });
+
+  it('always reports BULK_DELETE as failed while preserving the complete supplied reason', () => {
+    for (const prefix of ['FAILED ', 'BLOCKED ', 'DELETED ', 'ERROR ', '']) {
+      const result = parseFlowVersionJobResult(`BULK_DELETE ${secondVersion} ${prefix}Flow version was not found.`);
+      expect(result.versions).to.deep.equal([
+        { flowApiName: null, versionId: secondVersion, outcome: 'FAILED', reason: 'Flow version was not found.' },
+      ]);
+      expect(result.warnings).to.deep.equal([]);
+    }
+    expect(
+      parseFlowVersionJobResult(`BULK_DELETE ${firstVersion} ERROR_DETAIL extra context`).versions[0].reason
+    ).to.equal('ERROR_DETAIL extra context');
+  });
+
+  it('does not invent a BULK_DELETE reason when none was supplied', () => {
+    for (const suffix of ['', ' FAILED', ' BLOCKED', ' DELETED', ' ERROR', '   ']) {
+      expect(parseFlowVersionJobResult(`BULK_DELETE ${firstVersion}${suffix}`).versions).to.deep.equal([
+        { flowApiName: null, versionId: firstVersion, outcome: 'FAILED', reason: null },
+      ]);
+    }
+  });
+
+  it('expands a grouped DELETE failure into ordered rows with the same complete reason', () => {
+    const result = parseFlowVersionJobResult(
+      [
+        `DELETE ${thirdVersion} DELETED`,
+        `DELETE ${firstVersion},${secondVersion} FAILED Unable to delete either selected version.`,
+        `DELETE ${fourthVersion} BLOCKED Active version`,
+      ].join('\r\n')
+    );
+    expect(result.versions).to.deep.equal([
+      { flowApiName: null, versionId: thirdVersion, outcome: 'DELETED', reason: null },
+      {
+        flowApiName: null,
+        versionId: firstVersion,
+        outcome: 'FAILED',
+        reason: 'Unable to delete either selected version.',
+      },
+      {
+        flowApiName: null,
+        versionId: secondVersion,
+        outcome: 'FAILED',
+        reason: 'Unable to delete either selected version.',
+      },
+      { flowApiName: null, versionId: fourthVersion, outcome: 'BLOCKED', reason: 'Active version' },
     ]);
     expect(result.warnings).to.deep.equal([]);
   });
@@ -111,6 +162,13 @@ describe('Flow version job stored result parser', () => {
         reason
       );
     }
+  });
+
+  it('retains free-text reasons for legacy PRUNE outcomes', () => {
+    const reason = 'Request could not finish because the server is busy.';
+    expect(parseFlowVersionJobResult(`My_Flow ${firstVersion} NOT ASSESSED ${reason}`).versions).to.deep.equal([
+      { flowApiName: 'My_Flow', versionId: firstVersion, outcome: 'NOT ASSESSED', reason },
+    ]);
   });
 
   it('parses CRLF results and trailing blank lines without introducing empty versions', () => {
@@ -162,21 +220,27 @@ describe('Flow version job stored result parser', () => {
     expect(result.versions).to.have.length(1);
   });
 
-  it('does not turn a reason cut by the character limit into a real blocking reason', () => {
+  it('preserves every syntactically complete row before a truncation marker, including unknown reasons', () => {
     const result = parseFlowVersionJobResult(
-      `My_Flow ${firstVersion} DELETED\nMy_Flow ${secondVersion} BLOCKED HAS_INTERV\nresult truncated`
+      `My_Flow ${firstVersion} DELETED\nDELETE ${secondVersion} BLOCKED New reason with more context\nresult truncated`
     );
     expect(result.truncated).to.equal(true);
     expect(result.versions).to.deep.equal([
       { flowApiName: 'My_Flow', versionId: firstVersion, outcome: 'DELETED', reason: null },
+      {
+        flowApiName: null,
+        versionId: secondVersion,
+        outcome: 'BLOCKED',
+        reason: 'New reason with more context',
+      },
     ]);
-    expect(result.warnings[0]).to.include('BLOCKED HAS_INTERV');
+    expect(result.warnings).to.deep.equal(['result truncated']);
   });
 
-  it('handles truncated assessment reasons without discarding a complete final reason', () => {
+  it('does not guess whether the final legacy reason text was shortened', () => {
     expect(
       parseFlowVersionJobResult(`My_Flow ${firstVersion} NOT ASSESSED OPERA\nresult truncated`).versions
-    ).to.deep.equal([]);
+    ).to.deep.equal([{ flowApiName: 'My_Flow', versionId: firstVersion, outcome: 'NOT ASSESSED', reason: 'OPERA' }]);
     expect(
       parseFlowVersionJobResult(`My_Flow ${firstVersion} BLOCKED HAS_INTERVIEWS\nresult truncated`).versions
     ).to.deep.equal([
@@ -184,20 +248,27 @@ describe('Flow version job stored result parser', () => {
     ]);
   });
 
-  it('preserves complete future reason codes outside a truncated final fact', () => {
+  it('preserves future reason codes in every valid row of a truncated result', () => {
     const line = `My_Flow ${firstVersion} NOT ASSESSED FUTURE_REASON`;
     expect(parseFlowVersionJobResult(line).versions[0].reason).to.equal('FUTURE_REASON');
     const result = parseFlowVersionJobResult(`${line}\nMy_Flow ${secondVersion} BLOCKED HAS_INTERV\nresult truncated`);
     expect(result.versions[0].reason).to.equal('FUTURE_REASON');
-    expect(result.versions).to.have.length(1);
+    expect(result.versions).to.have.length(2);
+    expect(result.versions[1].reason).to.equal('HAS_INTERV');
   });
 
-  it('does not fabricate outcomes for invalid ids, unsupported outcomes, or extra reason text', () => {
+  it('preserves malformed lines without fabricating outcomes', () => {
     const lines = [
       'My_Flow 301short DELETED',
       `My_Flow ${firstVersion} UNKNOWN`,
-      `My_Flow ${firstVersion} BLOCKED HAS_INTERVIEWS extra`,
       'DELETE FAILED',
+      `DELETE ${firstVersion} NOT ASSESSED Unsupported normal outcome`,
+      `DELETE ${firstVersion},${secondVersion} DELETED Unsupported grouped outcome`,
+      `DELETE ${firstVersion},${secondVersion} BLOCKED Unsupported grouped outcome`,
+      `DELETE ${firstVersion},301short FAILED Partial group`,
+      `DELETE ${firstVersion}, FAILED Partial group`,
+      `DELETE ${firstVersion},,${secondVersion} FAILED Empty member`,
+      `BULK_DELETE ${firstVersion},${secondVersion} FAILED Unsupported group`,
     ];
     const result = parseFlowVersionJobResult(lines.join('\n'));
     expect(result.versions).to.deep.equal([]);
@@ -205,7 +276,7 @@ describe('Flow version job stored result parser', () => {
     for (const [index, line] of lines.entries()) expect(result.warnings[index]).to.include(line);
   });
 
-  for (const empty of [null, '', '\n\r\n']) {
+  for (const empty of [null, '', '\n\r\n', '  \r\n\t']) {
     it(`returns no invented outcomes for an empty stored result: ${JSON.stringify(empty)}`, () => {
       expect(parseFlowVersionJobResult(empty)).to.deep.equal({
         truncated: false,
@@ -214,83 +285,77 @@ describe('Flow version job stored result parser', () => {
         notes: [],
       });
     });
+    for (const status of ['Complete', 'Error'] as const) {
+      it(`explains no stored version lines for ${status} and ${JSON.stringify(empty)}`, () => {
+        expect(parseFlowVersionJobResult(empty, status)).to.deep.equal({
+          truncated: false,
+          versions: [],
+          warnings: [],
+          notes: ['The job stored no per-version lines.'],
+        });
+      });
+    }
+  }
+  for (const status of ['Scheduled', 'Running'] as const) {
+    it(`shows neither partial outcomes nor a no-lines note for ${status}`, () => {
+      for (const result of [null, '', `DELETE ${firstVersion} DELETED`]) {
+        expect(parseFlowVersionJobResult(result, status)).to.deep.equal({
+          truncated: false,
+          versions: [],
+          warnings: [],
+          notes: [],
+        });
+      }
+    });
   }
 });
 
 describe('Flow version job report console renderer', () => {
-  it('explains an empty stored error without inventing an exception message', () => {
-    for (const error of [null, '', '   ']) {
-      const input = report(null, { status: 'Error', jobStatus: 'Error', error });
-      expect(formatFlowVersionJobReport(input)).to.include('Job error: No error text was stored by the server.');
-      expect(input.error).to.equal(error);
-    }
-  });
-  it('shows blocked and failed rows even though the job is Complete', () => {
-    const input = report(
-      [
-        `My_Flow ${firstVersion} DELETED`,
-        `My_Flow ${secondVersion} BLOCKED HAS_INTERVIEWS`,
-        `My_Flow ${thirdVersion} FAILED DELETE_ERROR`,
-      ].join('\n')
-    );
-    const before = structuredClone(input);
-    const output = formatFlowVersionJobReport(input);
-    expect(output).to.include('Status: Complete');
-    for (const fact of ['My_Flow', firstVersion, secondVersion, thirdVersion, 'DELETED', 'BLOCKED', 'FAILED'])
-      expect(output).to.include(fact);
-    expect(output.startsWith('\n') && output.endsWith('\n')).to.equal(true);
-    expect(input).to.deep.equal(before);
-  });
-
-  it('shows the job error after status and before any persisted version outcomes', () => {
-    const input = report(`My_Flow ${firstVersion} DELETED`, {
-      status: 'Error',
-      jobStatus: 'Error',
-      error: 'Database request timed out.',
+  for (const status of ['Scheduled', 'Running', 'Complete', 'Error'] as const) {
+    it(`renders only the job identity, ${status} status, target org and API version`, () => {
+      const input = report({ status });
+      const before = structuredClone(input);
+      const output = formatFlowVersionJobReport(input);
+      expect(output).to.include('Job ID: 08P000000000001').and.include(`Status: ${status}`);
+      expect(output).to.include('Target org: job-report-unit@example.invalid | API: 69.0');
+      expect(output).not.to.match(/Version ID|Outcome|Reason|Warning:|MASKED|DELETED|BLOCKED|FAILED|Job error:/);
+      expect(output.startsWith('\n') && output.endsWith('\n')).to.equal(true);
+      expect(input).to.deep.equal(before);
     });
-    const output = formatFlowVersionJobReport(input);
-    expect(output.indexOf('Status: Error')).to.be.lessThan(output.indexOf('Database request timed out.'));
-    expect(output.indexOf('Database request timed out.')).to.be.lessThan(output.indexOf(firstVersion));
-    expect(output).to.include('DELETED');
+  }
+
+  it('does not read result or per-version data when rendering a completed job', () => {
+    const input = Object.defineProperties(report(), {
+      result: {
+        get: () => {
+          throw new Error('Must not read result.');
+        },
+      },
+      versions: {
+        get: () => {
+          throw new Error('Must not read version outcomes.');
+        },
+      },
+      warnings: {
+        get: () => {
+          throw new Error('Must not read result warnings.');
+        },
+      },
+    });
+    expect(formatFlowVersionJobReport(input)).to.include('Status: Complete');
   });
 
-  it('renders truncation and rerun warnings after version rows', () => {
-    const input = report(
-      [
-        `My_Flow ${firstVersion} DELETED`,
-        'PRUNE stopped after 500 versions; run the job again for the rest',
-        'result truncated',
-      ].join('\n')
-    );
-    const output = formatFlowVersionJobReport(input);
-    expect(output.indexOf(firstVersion)).to.be.lessThan(output.indexOf('run the job again'));
-    expect(output).to.include('Warning: PRUNE stopped after 500 versions; run the job again for the rest');
-    expect(output).to.include('Warning: result truncated');
-  });
-
-  it('renders a no-selection note and no invented outcomes for an empty version array', () => {
-    const output = formatFlowVersionJobReport(report('PRUNE selected no versions'));
-    expect(output).to.include('PRUNE selected no versions');
-    expect(output).not.to.include('DELETED');
-    expect(output).not.to.include('BLOCKED');
-    expect(output).not.to.include('FAILED');
-  });
-
-  it('removes terminal controls from console cells, job error, and warnings without mutating JSON facts', () => {
-    const input = report(`My_Flow ${firstVersion} FAILED DELETE_ERROR`, {
-      status: 'Error',
-      jobStatus: 'Error',
+  it('removes terminal controls from displayed identity fields without mutating JSON facts', () => {
+    const input = report({
+      jobId: '08P000000000001\u001b[31m\u0007\u202e',
       targetOrg: 'unit\u001b[31m@example.invalid\nsecond',
-      error: 'Timeout\u001b[0m\u0007\u202e\nDetails',
-      warnings: ['warning\u001b[31m\u0007\u202e\nDetails'],
+      apiVersion: '69.0\u001b[31m\u0007\u202e',
     });
-    input.versions[0].flowApiName = 'My_Flow\u001b[31m\u202e';
     const before = structuredClone(input);
     const output = formatFlowVersionJobReport(input);
-    // The standard table renderer may add its own colors; untrusted red/control sequences must be gone.
     for (const control of ['\u001b[31m', '\u0007', '\u202e', '\r']) expect(output).not.to.include(control);
-    expect(output).not.to.include('\nDetails');
     expect(output).not.to.include('\nsecond');
+    expect(output).to.include('unit@example.invalid second');
     expect(input).to.deep.equal(before);
   });
 });

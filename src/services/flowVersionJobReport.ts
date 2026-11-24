@@ -28,58 +28,61 @@ export type FlowVersionJobReportSnapshot = {
   error: string | null;
 };
 
-const isStatus = (value: unknown): value is FlowVersionPruneJobStatus =>
-  value === 'Scheduled' || value === 'Running' || value === 'Complete' || value === 'Error';
-
-const invalidResponse = (): never => {
-  throw new FlowVersionError(
-    'INVALID_FLOW_JOB_REPORT_RESPONSE',
-    'The BackgroundOperation record did not provide a valid status, result and error. No deletion outcomes were inferred.'
-  );
+/** The status report deliberately does not consume the REST-masked result or error fields. */
+export const loadFlowVersionJobStatus = async (
+  connection: Connection,
+  jobId: string
+): Promise<Pick<FlowVersionJobReportSnapshot, 'jobId' | 'status'>> => {
+  const operation = await new ConnectFlowVersionPruneJobClient(connection).getOperationStatus(jobId);
+  return { jobId: operation.jobId, status: operation.status };
 };
 
-/** Read one job snapshot. Reading a report never submits or resumes work. */
+/** A detail-read failure must not erase the status or result already returned by Connect. */
+export class FlowVersionJobReportReadError extends FlowVersionError {
+  public constructor(cause: unknown, public readonly snapshot: FlowVersionJobReportSnapshot) {
+    const raw = cause !== null && typeof cause === 'object' ? (cause as { errorCode?: unknown }) : undefined;
+    const code =
+      cause instanceof FlowVersionError
+        ? cause.code
+        : typeof raw?.errorCode === 'string' && /^[A-Z][A-Z0-9_]{0,99}$/.test(raw.errorCode)
+        ? raw.errorCode
+        : 'FLOW_JOB_DETAILS_UNAVAILABLE';
+    super(
+      code,
+      cause instanceof FlowVersionError
+        ? cause.message
+        : `Job details could not be read (${code}). The last reported job status is ${snapshot.status}.`
+    );
+  }
+}
+
+const readSnapshot = async (
+  client: Pick<ConnectFlowVersionPruneJobClient, 'getOperation'>,
+  jobId: string
+): Promise<FlowVersionJobReportSnapshot> => {
+  const operation = await client.getOperation(jobId);
+  if (operation.status === 'Scheduled' || operation.status === 'Running')
+    return { jobId: operation.jobId, status: operation.status, result: null, error: null };
+
+  return {
+    jobId: operation.jobId,
+    status: operation.status,
+    result: typeof operation.result === 'string' ? operation.result : null,
+    // This operation representation has no separate job-error field.
+    error: null,
+  };
+};
+
+/** Keep the authenticated request context bound across a sequence of Connect polls. */
+export const createFlowVersionJobReportLoader = (
+  connection: Connection
+): ((jobId: string) => Promise<FlowVersionJobReportSnapshot>) => {
+  const client = new ConnectFlowVersionPruneJobClient(connection);
+  return async (jobId) => readSnapshot(client, jobId);
+};
+
+/** Read one job snapshot. Reading a report never submits, resumes or deletes work. */
 export const loadFlowVersionJobReport = async (
   connection: Connection,
   jobId: string
-): Promise<FlowVersionJobReportSnapshot> => {
-  // Preserve the existing SDK's job-id, API-version and authenticated-context validation.
-  const operation = await new ConnectFlowVersionPruneJobClient(connection).getOperation(jobId);
-  if (operation.status === 'Scheduled' || operation.status === 'Running') {
-    return { jobId: operation.jobId, status: operation.status, result: null, error: null };
-  }
-
-  // The Connect REST representation masks Result and omits Error. Read all three stored
-  // fields together so a terminal report uses one consistent BackgroundOperation snapshot.
-  const response = await connection.request<unknown>(
-    {
-      method: 'GET',
-      url:
-        `/services/data/v${connection.getApiVersion()}/sobjects/BackgroundOperation/` +
-        `${encodeURIComponent(operation.jobId)}?fields=Status,Result,Error`,
-    },
-    { retry: { methods: [], maxRetries: 0 }, followRedirect: false }
-  );
-  if (response === null || typeof response !== 'object' || Array.isArray(response)) return invalidResponse();
-  const row = response as Record<string, unknown>;
-  if (!isStatus(row.Status)) return invalidResponse();
-  // A newer native snapshot may still be in progress; never report its partial result as final.
-  if (row.Status === 'Scheduled' || row.Status === 'Running') {
-    return { jobId: operation.jobId, status: row.Status, result: null, error: null };
-  }
-  if (
-    !Object.hasOwn(row, 'Result') ||
-    !Object.hasOwn(row, 'Error') ||
-    (row.Result !== null && typeof row.Result !== 'string') ||
-    (row.Error !== null && typeof row.Error !== 'string') ||
-    row.Result === 'MASKED'
-  ) {
-    return invalidResponse();
-  }
-  return {
-    jobId: operation.jobId,
-    status: row.Status,
-    result: row.Result,
-    error: row.Status === 'Error' ? row.Error : null,
-  };
-};
+): Promise<FlowVersionJobReportSnapshot> => createFlowVersionJobReportLoader(connection)(jobId);

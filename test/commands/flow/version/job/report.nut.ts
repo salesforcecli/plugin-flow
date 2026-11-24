@@ -100,24 +100,7 @@ describe('Flow version job report read-only live-org NUT (requires FLOW_VERSION_
     expect(validateReport(envelope.result), JSON.stringify(validateReport.errors)).to.equal(true);
     expect(envelope.result.jobId).to.equal(settings.jobId);
     expect(envelope.result.status).to.be.oneOf(['Scheduled', 'Running', 'Complete', 'Error']);
-    expect(envelope.result.jobStatus).to.equal(envelope.result.status);
-    expect(envelope.result).to.have.all.keys(
-      'jobId',
-      'jobStatus',
-      'status',
-      'targetOrg',
-      'apiVersion',
-      'error',
-      'truncated',
-      'versions',
-      'warnings',
-      'notes'
-    );
-    if (envelope.result.jobStatus === 'Scheduled' || envelope.result.jobStatus === 'Running') {
-      expect(envelope.result.versions).to.deep.equal([]);
-      expect(envelope.result.error).to.equal(null);
-    }
-    if (envelope.result.jobStatus !== 'Error') expect(envelope.result.error).to.equal(null);
+    expect(envelope.result).to.have.all.keys('jobId', 'status', 'targetOrg', 'apiVersion');
     const exitCode = envelope.result.status === 'Error' ? 1 : 0;
     expect(execution.shellOutput.code).to.equal(exitCode);
     expect(envelope.status).to.equal(exitCode);

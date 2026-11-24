@@ -76,7 +76,7 @@ const page = (
   ...changes,
 });
 type NativeRequest = { method: string; url: string; body?: string; headers?: Record<string, string> };
-type Reply = { statusCode: number; body: unknown };
+type Reply = { statusCode: number; body: unknown; contentType?: string };
 const success = (body: Record<string, unknown>): Reply => ({ statusCode: 201, body });
 const requestBody = (request: NativeRequest): Record<string, unknown> =>
   JSON.parse(request.body ?? '{}') as Record<string, unknown>;
@@ -106,8 +106,8 @@ describe('C1 Core list through the installed authenticated Connection', () => {
       return Object.assign(
         Promise.resolve({
           statusCode: response.statusCode,
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(response.body),
+          headers: { 'content-type': response.contentType ?? 'application/json' },
+          body: response.contentType === 'text/html' ? String(response.body) : JSON.stringify(response.body),
         }),
         { stream: () => new PassThrough() }
       );
@@ -367,6 +367,24 @@ describe('C1 Core list through the installed authenticated Connection', () => {
       expectOnlyList(request);
     });
   }
+
+  it('reports an HTML 503 as service unavailability without exposing the response or retrying', async () => {
+    const { client, request } = await setup([
+      {
+        statusCode: 503,
+        contentType: 'text/html',
+        body: '<html><body>https://private.invalid/?sid=private-response-value</body></html>',
+      },
+    ]);
+    const error = await rejected(client);
+    expect(error.code).to.equal('ERROR_HTTP_503');
+    expect(error.message).to.equal(
+      "The target org's Flow version service is unavailable (HTTP 503). Check the selected org and server availability, then try again."
+    );
+    expect(error.message).not.to.match(/<html>|private\.invalid|private-response-value|sid=/i);
+    expect(request.calledOnce).to.equal(true);
+    expectOnlyList(request);
+  });
 
   it('rejects unsafe selectors before native HTTP', async () => {
     const { client, request } = await setup([]);

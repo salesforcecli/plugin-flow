@@ -18,12 +18,8 @@ import { stripVTControlCharacters } from 'node:util';
 import { Messages, SfError } from '@salesforce/core';
 import { FlowVersionError, FlowVersionPruneJobRequestError } from '@salesforce/flow-node';
 import { Flags, SfCommand } from '@salesforce/sf-plugins-core';
-import { loadFlowVersionJobReport } from '../../../../services/flowVersionJobReport.js';
-import {
-  formatFlowVersionJobReport,
-  parseFlowVersionJobResult,
-  type FlowVersionJobReport,
-} from '../../../../reporters/flowVersionJobReport.js';
+import { loadFlowVersionJobStatus } from '../../../../services/flowVersionJobReport.js';
+import { formatFlowVersionJobReport, type FlowVersionJobReport } from '../../../../reporters/flowVersionJobReport.js';
 
 export type { FlowVersionJobReport } from '../../../../reporters/flowVersionJobReport.js';
 
@@ -32,7 +28,7 @@ const messages = Messages.loadMessages('@salesforce/plugin-flow', 'flow.version.
 
 const text = (value: string): string => stripVTControlCharacters(value).replace(/[\p{Cc}\p{Cf}]/gu, ' ');
 
-/** Read stored status and results; never submits, resumes, cancels or deletes a job. */
+/** Read job status; never submits, resumes, cancels or deletes a job. */
 export default class FlowVersionJobReportCommand extends SfCommand<FlowVersionJobReport> {
   public static readonly summary = messages.getMessage('summary');
   public static readonly description = messages.getMessage('description');
@@ -47,7 +43,7 @@ export default class FlowVersionJobReportCommand extends SfCommand<FlowVersionJo
     const { flags } = await this.parse(FlowVersionJobReportCommand);
     const org = flags['target-org'];
     const connection = org.getConnection(flags['api-version']);
-    const operation = await loadFlowVersionJobReport(connection, flags['job-id']).catch((error: unknown): never => {
+    const operation = await loadFlowVersionJobStatus(connection, flags['job-id']).catch((error: unknown) => {
       if (!(error instanceof FlowVersionError)) throw error;
       const code = error.code;
       const exitCode = code === 'INVALID_PRUNE_JOB_ID' || code === 'PRUNE_JOB_API_VERSION_UNSUPPORTED' ? 2 : 1;
@@ -57,13 +53,8 @@ export default class FlowVersionJobReportCommand extends SfCommand<FlowVersionJo
       });
     });
     const report: FlowVersionJobReport = {
-      ...parseFlowVersionJobResult(
-        operation.status === 'Complete' || operation.status === 'Error' ? operation.result : null
-      ),
       jobId: operation.jobId,
-      jobStatus: operation.status,
       status: operation.status,
-      error: operation.status === 'Error' ? operation.error : null,
       targetOrg: org.getUsername() ?? 'authenticated org',
       apiVersion: connection.getApiVersion(),
     };

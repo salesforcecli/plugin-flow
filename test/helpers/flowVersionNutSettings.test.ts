@@ -32,7 +32,7 @@ describe('read-only Flow version NUT configuration', () => {
       targetOrg: 'read-only-source',
       flowApiName: 'namespace__Read_Only_Fixture',
       versions: [1, 3],
-      apiVersion: '67.0',
+      apiVersion: '69.0',
     });
   });
   it('accepts a username and an explicitly selected API version', () => {
@@ -40,9 +40,9 @@ describe('read-only Flow version NUT configuration', () => {
       flowVersionNutSettings({
         ...configured(),
         FLOW_VERSION_NUT_TARGET_ORG: 'test.user+nut@example.invalid',
-        FLOW_VERSION_NUT_API_VERSION: '68.0',
+        FLOW_VERSION_NUT_API_VERSION: '69.0',
       })
-    ).to.include({ targetOrg: 'test.user+nut@example.invalid', apiVersion: '68.0' });
+    ).to.include({ targetOrg: 'test.user+nut@example.invalid', apiVersion: '69.0' });
   });
   for (const key of ['FLOW_VERSION_NUT_TARGET_ORG', 'FLOW_VERSION_NUT_FLOW', 'FLOW_VERSION_NUT_VERSIONS']) {
     it(`rejects partial opt-in missing ${key}`, () => {

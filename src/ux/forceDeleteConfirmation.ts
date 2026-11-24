@@ -24,12 +24,10 @@ export type ForceDeleteInputPrompt = (
 
 export type ForceDeleteConfirmationOptions = {
   flowApiName: string;
-  versionNumber: number;
   flowNameMessage: string;
-  versionMessage: string;
-  /** Interactive stream used by both typed confirmation prompts. */
+  /** Interactive stream used by the typed confirmation prompt. */
   output?: NodeJS.WriteStream;
-  /** One shared deadline for both typed confirmation prompts. */
+  /** Deadline for the typed confirmation prompt. */
   ms?: number;
 };
 
@@ -41,35 +39,29 @@ const requireInteractiveTerminal = (output: NodeJS.WriteStream): void => {
 
 const validateConfirmationValues = ({
   flowApiName,
-  versionNumber,
   flowNameMessage,
-  versionMessage,
   ms,
 }: Required<Omit<ForceDeleteConfirmationOptions, 'output'>>): void => {
   if (typeof flowApiName !== 'string' || !/^[A-Za-z][A-Za-z0-9_]{0,254}$/.test(flowApiName))
     throw new TypeError('Confirmation requires a valid Flow API name.');
-  if (!Number.isSafeInteger(versionNumber) || versionNumber < 1)
-    throw new TypeError('Confirmation requires a positive version number.');
-  if (typeof flowNameMessage !== 'string' || typeof versionMessage !== 'string' || !flowNameMessage || !versionMessage)
-    throw new TypeError('Both confirmation prompt messages are required.');
+  if (typeof flowNameMessage !== 'string' || !flowNameMessage)
+    throw new TypeError('A confirmation prompt message is required.');
   if (!Number.isSafeInteger(ms) || ms <= 0 || ms > 2_147_483_647)
     throw new TypeError('The confirmation deadline must be a positive supported number of milliseconds.');
 };
 
-/** Two exact typed values, without a default, persisted answers or non-interactive bypass. */
+/** One exact typed Flow API name, without a default, persisted answer or non-interactive bypass. */
 export class ForceDeleteConfirmationPrompt {
   public constructor(private readonly prompt: ForceDeleteInputPrompt = inquirerInput) {}
 
   public async confirm({
     flowApiName,
-    versionNumber,
     flowNameMessage,
-    versionMessage,
     output = process.stdout,
     ms = 120_000,
   }: ForceDeleteConfirmationOptions): Promise<boolean> {
     requireInteractiveTerminal(output);
-    validateConfirmationValues({ flowApiName, versionNumber, flowNameMessage, versionMessage, ms });
+    validateConfirmationValues({ flowApiName, flowNameMessage, ms });
 
     const controller = new AbortController();
     const deadline = setTimeout(() => controller.abort(), ms);
@@ -78,11 +70,7 @@ export class ForceDeleteConfirmationPrompt {
       const flowName = await this.prompt({ message: flowNameMessage }, context);
       requireInteractiveTerminal(output);
       if (controller.signal.aborted) throw new ConfirmationTimeoutError();
-      if (flowName !== flowApiName) return false;
-      const version = await this.prompt({ message: versionMessage }, context);
-      requireInteractiveTerminal(output);
-      if (controller.signal.aborted) throw new ConfirmationTimeoutError();
-      return version === String(versionNumber);
+      return flowName === flowApiName;
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortPromptError' && controller.signal.aborted)
         throw new ConfirmationTimeoutError();

@@ -17,9 +17,7 @@ let timedOut = false;
 try {
   confirmed = await new ForceDeleteConfirmationPrompt().confirm({
     flowApiName: 'Fixture_Flow',
-    versionNumber: 12,
     flowNameMessage: 'TYPE_FLOW_API_NAME:',
-    versionMessage: 'TYPE_VERSION_NUMBER:',
     output: process.argv[3] === 'stderr' ? process.stderr : process.stdout,
     ms: Number(process.argv[2]),
   });

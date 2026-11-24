@@ -24,7 +24,8 @@ import { Cache, execCmd, type JsonOutput } from '@salesforce/cli-plugins-testkit
 import { Org } from '@salesforce/core';
 import { ConnectFlowVersionListClient, type ConnectFlowVersionListReport } from '@salesforce/flow-node';
 import type { FlowVersionListCommandResult } from '../../../../src/reporters/flowVersionListReport.js';
-import type { FlowVersionMutationReport } from '../../../../src/reporters/flowVersionMutationReport.js';
+import type { FlowVersionCommandResult } from '../../../../src/reporters/flowVersionPublicReport.js';
+import type { FlowVersionAsyncPruneReport } from '../../../../src/services/flowVersionAsyncPrune.js';
 import { flowVersionNutSettings, type FlowVersionNutSettings } from '../../../helpers/flowVersionNutSettings.js';
 
 const pluginRoot = fileURLToPath(new URL('../../../../', import.meta.url));
@@ -36,6 +37,9 @@ const mutationSchema = ajv.compile(
   JSON.parse(readFileSync(new URL('../../../../schemas/flow-version-delete.json', import.meta.url), 'utf8')) as object
 );
 const prerequisite = 'requires FLOW_VERSION_NUT_TARGET_ORG, FLOW_VERSION_NUT_FLOW and FLOW_VERSION_NUT_VERSIONS';
+const pruneSchema = ajv.compile(
+  JSON.parse(readFileSync(new URL('../../../../schemas/flow-version-prune.json', import.meta.url), 'utf8')) as object
+);
 
 /** Real CLI child processes against an explicitly configured test org; no approval or mutation flags. */
 describe(`Flow version read-only live-org NUTs (${prerequisite})`, function () {
@@ -46,8 +50,6 @@ describe(`Flow version read-only live-org NUTs (${prerequisite})`, function () {
   let configured = false;
   let beforeIds: string[];
   let observer: ConnectFlowVersionListClient;
-  let definitionId: string;
-  let selectedIds: Map<number, string>;
 
   const execute = <T>(arguments_: string[]): JsonOutput<T> => {
     // Every dynamic argument comes from the bounded fixture parser or an integer derived from it.
@@ -102,38 +104,34 @@ describe(`Flow version read-only live-org NUTs (${prerequisite})`, function () {
     }
     return envelope.result;
   };
+  // Exact identities remain SDK facts; the approved customer projection does not expose IDs.
   const identities = (report: ConnectFlowVersionListReport): string[] =>
     report.flows
       .flatMap((flow) =>
         flow.versions.map((version) => `${flow.definitionId}:${version.versionId}:${version.versionNumber}`)
       )
       .sort();
-  const preview = (arguments_: string[], mode: 'NORMAL' | 'RETENTION'): FlowVersionMutationReport => {
-    const envelope = execute<FlowVersionMutationReport>(arguments_);
+  const preview = (arguments_: string[], retention = false): FlowVersionCommandResult => {
+    const envelope = execute<FlowVersionCommandResult>(arguments_);
     expect(envelope.status).to.equal(0);
-    expect(mutationSchema(envelope.result), 'preview must match the shared public report schema').to.equal(true);
+    expect(
+      (retention ? pruneSchema : mutationSchema)(envelope.result),
+      'preview must match its public schema'
+    ).to.equal(true);
     const result = envelope.result;
-    expect(result).to.include({ contractVersion: '3', mode, dryRun: true, confirmed: false, outcome: 'previewed' });
+    expect(result).to.include({ flow: settings.flowApiName, dryRun: true });
     expect(result).not.to.have.property('plan');
     expect(result).not.to.have.property('deletion');
     expect(result.summary.succeeded).to.equal(0);
-    expect(result.results.every((row) => row.outcome === null)).to.equal(true);
-    expect(result.execution).to.equal(null);
+    expect(result.results.every((row) => !Object.hasOwn(row, 'outcome'))).to.equal(true);
     return result;
   };
-  const assertSelection = (report: FlowVersionMutationReport): void => {
+  const assertSelection = (report: FlowVersionCommandResult): void => {
     expect(report.results.map((row) => row.versionNumber).sort((a, b) => a - b)).to.deep.equal(
       [...settings.versions].sort((a, b) => a - b)
     );
-    for (const row of report.results) {
-      expect(row.flow).to.equal(settings.flowApiName);
-      expect(row.definitionId).to.equal(definitionId);
-      expect(row.versionId).to.equal(selectedIds.get(row.versionNumber));
-      for (const reason of row.blockingReasons) {
-        expect(reason.code).to.be.a('string').and.not.equal('');
-        expect(reason.count === null || (Number.isSafeInteger(reason.count) && reason.count >= 0)).to.equal(true);
-      }
-    }
+    for (const row of report.results)
+      for (const reason of row.blockingReasons ?? []) expect(reason.code).to.be.a('string').and.not.equal('');
   };
 
   before(async function () {
@@ -154,10 +152,11 @@ describe(`Flow version read-only live-org NUTs (${prerequisite})`, function () {
     const initial = await observer.list({ flowName: settings.flowApiName });
     expect(initial.catalogComplete).to.equal(true);
     beforeIds = identities(initial);
-    definitionId = initial.flows[0].definitionId;
-    selectedIds = new Map(initial.flows[0].versions.map((row) => [row.versionNumber, row.versionId]));
     for (const version of settings.versions)
-      expect(selectedIds.has(version), 'each requested NUT version must exist in the dedicated fixture').to.equal(true);
+      expect(
+        initial.flows[0].versions.some((row) => row.versionNumber === version),
+        'each requested NUT version must exist'
+      ).to.equal(true);
   });
 
   afterEach(async () => {
@@ -203,13 +202,11 @@ describe(`Flow version read-only live-org NUTs (${prerequisite})`, function () {
   });
 
   it('assesses repeated selected versions with explicit dry-run and preserves their exact IDs', () => {
-    assertSelection(
-      preview(['flow', 'version', 'delete', ...scope(), ...selection(), '--dry-run', '--json'], 'NORMAL')
-    );
+    assertSelection(preview(['flow', 'version', 'delete', ...scope(), ...selection(), '--dry-run', '--json']));
   });
 
   it('implicitly previews normal JSON deletion when approval is absent', () => {
-    assertSelection(preview(['flow', 'version', 'delete', ...scope(), ...selection(), '--json'], 'NORMAL'));
+    assertSelection(preview(['flow', 'version', 'delete', ...scope(), ...selection(), '--json']));
   });
 
   it('implicitly previews normal nonterminal deletion without JSON or approval', () => {
@@ -220,19 +217,19 @@ describe(`Flow version read-only live-org NUTs (${prerequisite})`, function () {
       timeout: 120_000,
       env: { ...process.env, SF_DISABLE_LOG_FILE: 'true', SF_AUTOUPDATE_DISABLE: 'true' },
     });
-    expect(execution.shellOutput.stdout).to.include('No deletion requests were sent.');
+    expect(execution.shellOutput.stdout).to.include('Nothing was deleted.');
     expect(execution.shellOutput.stdout).not.to.include('Process deletion for these');
   });
 
   it('defaults prune to preview using real catalog versions and an explicit retention policy', () => {
     const report = preview(
       ['flow', 'version', 'prune', ...scope(), '--keep-latest', '1', '--older-than', '0d', '--json'],
-      'RETENTION'
+      true
     );
     expect(report.rule).to.deep.equal({ keepLatest: 1, olderThan: '0d' });
-    expect(
-      report.results.map((row) => `${row.definitionId}:${row.versionId}:${row.versionNumber}`).sort()
-    ).to.deep.equal(beforeIds);
+    expect(report.results.map((row) => row.versionNumber).sort((a, b) => a - b)).to.deep.equal(
+      beforeIds.map((identity) => Number(identity.split(':')[2])).sort((a, b) => a - b)
+    );
     const latest = Math.max(...report.results.map((row) => row.versionNumber));
     expect(report.results.find((row) => row.versionNumber === latest)?.action).to.equal('keep');
   });
@@ -240,9 +237,43 @@ describe(`Flow version read-only live-org NUTs (${prerequisite})`, function () {
   it('previews prune --execute in JSON without explicit approval', () => {
     preview(
       ['flow', 'version', 'prune', ...scope(), '--keep-latest', '1', '--older-than', '0d', '--execute', '--json'],
-      'RETENTION'
+      true
     );
   });
+
+  for (const previewFlags of [['--dry-run'], []]) {
+    it(`lists async prune without submitting a job ${
+      previewFlags.length ? 'with explicit dry-run' : 'with unapproved JSON'
+    }`, () => {
+      const envelope = execute<FlowVersionAsyncPruneReport>([
+        'flow',
+        'version',
+        'prune',
+        ...scope(),
+        '--async',
+        ...previewFlags,
+        '--json',
+      ]);
+      const report = envelope.result;
+      expect(envelope.status).to.equal(0);
+      expect(pruneSchema(report), JSON.stringify(pruneSchema.errors)).to.equal(true);
+      expect(report).to.include({
+        mode: 'ASYNC_PRUNE',
+        outcome: 'previewed',
+        dryRun: true,
+        confirmed: false,
+        submission: 'not_submitted',
+        jobId: null,
+        status: null,
+      });
+      expect(report.rule).to.deep.equal({ keepLatest: null, olderThanDays: 90, ageBasis: 'CREATED_DATE' });
+      expect(report.versions).to.equal(null);
+      expect(report.preview).to.include({ mode: 'RETENTION', dryRun: true, confirmed: false, outcome: 'previewed' });
+      expect(
+        report.preview.results.map((row) => `${row.definitionId}:${row.versionId}:${row.versionNumber}`).sort()
+      ).to.deep.equal(beforeIds);
+    });
+  }
 
   it('rejects force JSON as usage 2, including a dry-run request', () => {
     const response = execute<never>([

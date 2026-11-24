@@ -187,6 +187,8 @@ const retentionVersion = (overrides: Partial<RetentionVersion> = {}): RetentionV
   outcome: 'PASS',
   reasonCode: null,
   message: null,
+  retentionAgeDays: 299,
+  assessment: null,
   disposition: 'CANDIDATE',
   reasons: [{ code: 'RETENTION_CANDIDATE', message: 'Meets policy.' }],
   ...overrides,

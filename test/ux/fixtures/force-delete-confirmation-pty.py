@@ -14,7 +14,6 @@ if pid == 0:
 
 seen = bytearray()
 flow_answered = False
-version_answered = False
 started = time.monotonic()
 while True:
     if time.monotonic() - started > 5:
@@ -41,16 +40,10 @@ while True:
             "match": b"Fixture_Flow\n",
             "stderr-match": b"Fixture_Flow\n",
             "mismatch": b"Other_Flow\n",
-            "version-mismatch": b"Fixture_Flow\n",
-            "timeout-version": b"Fixture_Flow\n",
             "cancel": b"\x03",
         }.get(mode)
         if answer is not None:
             os.write(master, answer)
-    if not version_answered and b"TYPE_VERSION_NUMBER:" in seen:
-        version_answered = True
-        if mode in ("match", "stderr-match", "version-mismatch"):
-            os.write(master, b"012\n" if mode == "version-mismatch" else b"12\n")
 
 _, status = os.waitpid(pid, 0)
 os.close(master)

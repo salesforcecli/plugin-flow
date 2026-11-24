@@ -8,7 +8,7 @@ List flow versions.
 
 By default, show a summary of every Flow in the org, ordered by version count. Each summary row contains the Flow API name, version count, and deletable count. Use --flow to list versions of one Flow, with the latest version first.
 
-For each version, show Version, Status, Flow Version Name, Created, Last Modified, Created By, Age, Run in Mode, API Version, Capacity Category, Log Metrics to Data Cloud, Paused, Failed, Autosaved, Saved Interviews, Deletable and Reason. The one-Flow table keeps all columns; long text wraps within its column. Age is Core's returned ageDays value, and the Flow header keeps its full version count and limit.
+For each version, show Version, Status, Flow Version Name, Created, Last Modified, Created By, Age, Run in Mode, API Version, Capacity Category, Log Metrics to Data Cloud, Paused, Failed, Autosaved, Saved Interviews, Deletable and Reason. The one-Flow view groups all information for each version into a labeled text block. Dividers separate versions, with the latest version first. Deletion eligibility, blocking reasons, and nonzero saved interview totals are emphasized. Text labels remain readable without color. Values are not truncated. Age is Core's returned ageDays value, and the Flow header keeps its full version count and limit.
 
 Read each count directly from the list API. Saved Interviews is the server's savedInterviewCount, not a total calculated in the CLI. HAS_INTERVIEWS displays as INTERVIEWS (n), including INTERVIEWS (0) when a different persisted interview category blocks deletion. Other reason codes stay unchanged. Null count cells stay blank, including on ERROR rows. A missing value never becomes zero. referenceCount is not displayed or queried separately.
 

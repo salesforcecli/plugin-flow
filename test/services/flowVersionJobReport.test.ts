@@ -14,236 +14,186 @@
  * limitations under the License.
  */
 
-import { PassThrough } from 'node:stream';
 import { expect } from 'chai';
 import sinon from 'sinon';
-import { Connection, type AuthInfo } from '@salesforce/core';
-import { ConnectFlowVersionPruneJobClient, FlowVersionError } from '@salesforce/flow-node';
-import { loadFlowVersionJobReport } from '../../src/services/flowVersionJobReport.js';
+import type { Connection } from '@salesforce/core';
+import {
+  ConnectFlowVersionPruneJobClient,
+  FlowVersionError,
+  FlowVersionPruneJobRequestError,
+} from '@salesforce/flow-node';
+import {
+  FlowVersionJobReportReadError,
+  createFlowVersionJobReportLoader,
+  loadFlowVersionJobReport,
+  loadFlowVersionJobStatus,
+} from '../../src/services/flowVersionJobReport.js';
 
 const jobId = '08P000000000001';
-const deleted = 'Invoice 301000000000001 DELETED';
+const resultText = 'DELETE 301000000000001 DELETED';
 
-describe('Flow version job report detail loader', () => {
+describe('Flow version operation snapshot loader', () => {
   const sandbox = sinon.createSandbox();
+  let connection: Connection;
   let request: sinon.SinonStub;
   let getOperation: sinon.SinonStub;
-  let connection: Connection;
 
   beforeEach(() => {
-    request = sandbox.stub().resolves({ Status: 'Complete', Result: deleted, Error: null });
+    request = sandbox.stub().rejects(new Error('No BackgroundOperation read is supported by this poll contract.'));
     connection = { request, getApiVersion: () => '69.0' } as unknown as Connection;
-    getOperation = sandbox
-      .stub(ConnectFlowVersionPruneJobClient.prototype, 'getOperation')
-      .resolves({ jobId, status: 'Complete' });
+    getOperation = sandbox.stub(ConnectFlowVersionPruneJobClient.prototype, 'getOperation');
   });
-
-  afterEach(() => sandbox.restore());
-
-  for (const result of [undefined, null, 'MASKED', '']) {
-    it(`reads the stored terminal details when the Connect result is ${String(result)}`, async () => {
-      getOperation.resolves({ jobId, status: 'Complete', ...(result === undefined ? {} : { result }) });
-      expect(await loadFlowVersionJobReport(connection, jobId)).to.deep.equal({
-        jobId,
-        status: 'Complete',
-        result: deleted,
-        error: null,
-      });
-      expect(getOperation.calledOnceWithExactly(jobId)).to.equal(true);
-      expect(
-        request.calledOnceWithExactly(
-          {
-            method: 'GET',
-            url: `/services/data/v69.0/sobjects/BackgroundOperation/${jobId}?fields=Status,Result,Error`,
-          },
-          { retry: { methods: [], maxRetries: 0 }, followRedirect: false }
-        )
-      ).to.equal(true);
-    });
-  }
-
-  it('reads Error even when Connect returned result text and uses the stored snapshot together', async () => {
-    getOperation.resolves({ jobId, status: 'Complete', result: deleted });
-    request.resolves({ Status: 'Error', Result: null, Error: 'The job failed while reading versions.' });
-    expect(await loadFlowVersionJobReport(connection, jobId)).to.deep.equal({
-      jobId,
-      status: 'Error',
-      result: null,
-      error: 'The job failed while reading versions.',
-    });
-  });
-
-  it('preserves an Error job with an empty result and the exact exception text', async () => {
-    getOperation.resolves({ jobId, status: 'Error' });
-    request.resolves({ Status: 'Error', Result: '', Error: 'Could not lock the Flow definition.' });
-    expect(await loadFlowVersionJobReport(connection, jobId)).to.deep.equal({
-      jobId,
-      status: 'Error',
-      result: '',
-      error: 'Could not lock the Flow definition.',
-    });
+  afterEach(() => {
+    expect(request.called).to.equal(false);
+    sandbox.restore();
   });
 
   for (const status of ['Scheduled', 'Running'] as const) {
-    it(`returns only ${status} status without reading or inferring partial outcomes`, async () => {
-      getOperation.resolves({ jobId, status, result: deleted });
+    it(`preserves ${status} without exposing partial version results or an invented error`, async () => {
+      getOperation.resolves({ jobId, status, result: resultText, error: 'Not part of this representation' });
       expect(await loadFlowVersionJobReport(connection, jobId)).to.deep.equal({
         jobId,
         status,
         result: null,
         error: null,
       });
-      expect(request.called).to.equal(false);
     });
   }
 
-  it('ignores a partial result if the stored snapshot is Running', async () => {
-    request.resolves({ Status: 'Running', Result: deleted, Error: null });
-    expect(await loadFlowVersionJobReport(connection, jobId)).to.deep.equal({
-      jobId,
-      status: 'Running',
-      result: null,
-      error: null,
+  for (const status of ['Complete', 'Error'] as const) {
+    it(`preserves the explicit ${status} result text exactly`, async () => {
+      getOperation.resolves({ jobId, status, result: resultText, error: 'Not a supported job error field' });
+      expect(await loadFlowVersionJobReport(connection, jobId)).to.deep.equal({
+        jobId,
+        status,
+        result: resultText,
+        error: null,
+      });
     });
+    it(`preserves the ${status} Connect result without interpreting it as an sObject field`, async () => {
+      getOperation.resolves({ jobId, status, result: 'MASKED' });
+      expect(await loadFlowVersionJobReport(connection, jobId)).to.deep.equal({
+        jobId,
+        status,
+        result: 'MASKED',
+        error: null,
+      });
+    });
+  }
+
+  for (const result of [undefined, null, '', '  \r\n ']) {
+    it(`reports an Error job with empty result ${String(result)} without inventing its cause`, async () => {
+      getOperation.resolves({ jobId, status: 'Error', ...(result === undefined ? {} : { result }) });
+      expect(await loadFlowVersionJobReport(connection, jobId)).to.deep.equal({
+        jobId,
+        status: 'Error',
+        result: result ?? null,
+        error: null,
+      });
+    });
+    it(`preserves Complete but does not invent per-version outcomes from ${String(result)}`, async () => {
+      getOperation.resolves({ jobId, status: 'Complete', ...(result === undefined ? {} : { result }) });
+      expect(await loadFlowVersionJobReport(connection, jobId)).to.deep.equal({
+        jobId,
+        status: 'Complete',
+        result: result ?? null,
+        error: null,
+      });
+    });
+  }
+
+  it('keeps one SDK client across repeated polls for authenticated context consistency', async () => {
+    getOperation.onFirstCall().resolves({ jobId, status: 'Running' });
+    getOperation.onSecondCall().resolves({ jobId, status: 'Complete', result: resultText });
+    const read = createFlowVersionJobReportLoader(connection);
+    expect((await read(jobId)).status).to.equal('Running');
+    expect((await read(jobId)).result).to.equal(resultText);
+    expect(getOperation.firstCall.thisValue).to.equal(getOperation.secondCall.thisValue);
+    expect(getOperation.args).to.deep.equal([[jobId], [jobId]]);
   });
 
-  it('only exposes Error when the stored status is Error', async () => {
-    request.resolves({ Status: 'Complete', Result: deleted, Error: 'Old error text must not be exposed.' });
-    expect((await loadFlowVersionJobReport(connection, jobId)).error).to.equal(null);
-  });
-
-  for (const result of [null, '']) {
-    it(`preserves a valid empty stored result ${String(result)} without inventing deletion results`, async () => {
-      request.resolves({ Status: 'Complete', Result: result, Error: null });
-      expect((await loadFlowVersionJobReport(connection, jobId)).result).to.equal(result);
-    });
-  }
-
-  for (const response of [
-    null,
-    [],
-    { Result: deleted, Error: null },
-    { Status: 'Unexpected', Result: deleted, Error: null },
-    { Status: 'Complete', Error: null },
-    { Status: 'Complete', Result: deleted },
-    { Status: 'Complete', Result: 1, Error: null },
-    { Status: 'Error', Result: null, Error: {} },
-    { Status: 'Complete', Result: 'MASKED', Error: null },
-  ]) {
-    it(`rejects malformed or inaccessible stored result data: ${JSON.stringify(response)}`, async () => {
-      request.resolves(response);
-      let error: unknown;
-      try {
-        await loadFlowVersionJobReport(connection, jobId);
-      } catch (caught) {
-        error = caught;
-      }
-      expect(error).to.be.instanceOf(FlowVersionError).and.have.property('code', 'INVALID_FLOW_JOB_REPORT_RESPONSE');
-      expect(request.calledOnce).to.equal(true);
-    });
-  }
-
-  it('propagates a native record-read failure without retry or a success-shaped report', async () => {
-    const error = new Error('The BackgroundOperation record is not accessible.');
-    request.rejects(error);
-    let actual: unknown;
+  it('does not transform an SDK read failure into a final job status', async () => {
+    const failure = new FlowVersionPruneJobRequestError('NOT_FOUND', 'Missing', jobId, true, 404);
+    getOperation.rejects(failure);
+    let caught: unknown;
     try {
       await loadFlowVersionJobReport(connection, jobId);
-    } catch (caught) {
-      actual = caught;
+    } catch (error) {
+      caught = error;
     }
-    expect(actual).to.equal(error);
-    expect(request.calledOnce).to.equal(true);
-    expect(getOperation.calledOnce).to.equal(true);
+    expect(caught).to.equal(failure);
   });
 
-  it('does not perform a fallback read when the existing SDK rejects the job id', async () => {
-    const error = new FlowVersionError('INVALID_PRUNE_JOB_ID', 'Invalid job id.');
-    getOperation.rejects(error);
-    let actual: unknown;
-    try {
-      await loadFlowVersionJobReport(connection, '../jobs');
-    } catch (caught) {
-      actual = caught;
-    }
-    expect(actual).to.equal(error);
-    expect(request.called).to.equal(false);
+  it('preserves a supplied read error code and its known snapshot', () => {
+    const snapshot = { jobId, status: 'Complete' as const, result: resultText, error: null };
+    const error = new FlowVersionJobReportReadError(new FlowVersionError('RESULT_UNAVAILABLE', 'No details'), snapshot);
+    expect(error.code).to.equal('RESULT_UNAVAILABLE');
+    expect(error.snapshot).to.equal(snapshot);
   });
 });
 
-describe('Flow version job report through the installed authenticated Connection', () => {
+describe('Flow version job status-only loader', () => {
   const sandbox = sinon.createSandbox();
-  afterEach(() => sandbox.restore());
+  let connection: Connection;
+  let request: sinon.SinonStub;
+  let statusLookup: sinon.SinonStub;
+  let detailLookup: sinon.SinonStub;
 
-  type Reply = { statusCode: number; body: unknown };
-  type Request = { method: string; url: string; body?: string; headers?: Record<string, string> };
-  const setup = async (replies: Reply[]) => {
-    const connection = new Connection({
-      authInfo: {
-        getUsername: () => 'job-report-unit@example.invalid',
-        getFields: () => ({ orgId: '00D000000000001EAA' }),
-      } as AuthInfo,
-      connectionOptions: {
-        instanceUrl: 'https://job-report-unit.invalid',
-        accessToken: 'unit-test-only-not-a-credential',
-        version: '69.0',
-      },
-    });
-    await connection.init();
-    // eslint-disable-next-line no-underscore-dangle
-    const request = sandbox.stub(connection._transport, 'httpRequest').callsFake(() => {
-      const reply = replies.shift();
-      if (!reply) throw new Error('Unexpected extra request');
-      return Object.assign(
-        Promise.resolve({
-          statusCode: reply.statusCode,
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(reply.body),
-        }),
-        { stream: () => new PassThrough() }
-      );
-    });
-    return { connection, request };
-  };
-
-  it('reads the stored fields with the same authentication and no polling or mutations', async () => {
-    const { connection, request } = await setup([
-      { statusCode: 200, body: { status: 'Complete', result: 'MASKED' } },
-      { statusCode: 200, body: { Status: 'Complete', Result: deleted, Error: null } },
-    ]);
-    expect(await loadFlowVersionJobReport(connection, jobId)).to.deep.equal({
-      jobId,
-      status: 'Complete',
-      result: deleted,
-      error: null,
-    });
-    const requests = request.getCalls().map((call) => call.args[0] as Request);
-    expect(requests.map(({ method }) => method)).to.deep.equal(['GET', 'GET']);
-    expect(requests.map(({ url }) => url)).to.deep.equal([
-      `https://job-report-unit.invalid/services/data/v69.0/xds/operation/${jobId}`,
-      `https://job-report-unit.invalid/services/data/v69.0/sobjects/BackgroundOperation/${jobId}?fields=Status,Result,Error`,
-    ]);
-    for (const call of request.getCalls()) {
-      expect((call.args[0] as Request).headers?.Authorization).to.equal('Bearer unit-test-only-not-a-credential');
-      expect((call.args[0] as Request).body).to.equal(undefined);
-      expect(call.args[1]).to.include({ followRedirect: false });
-      expect((call.args[1] as { retry: unknown }).retry).to.deep.equal({ methods: [], maxRetries: 0 });
-    }
+  beforeEach(() => {
+    request = sandbox.stub().rejects(new Error('Must not query BackgroundOperation or Tooling.'));
+    connection = { request, getApiVersion: () => '69.0' } as unknown as Connection;
+    statusLookup = sandbox.stub(ConnectFlowVersionPruneJobClient.prototype, 'getOperationStatus');
+    detailLookup = sandbox
+      .stub(ConnectFlowVersionPruneJobClient.prototype, 'getOperation')
+      .rejects(new Error('Must not read the detail representation.'));
   });
 
-  it('propagates a forbidden record read without retrying or reporting all versions deleted', async () => {
-    const { connection, request } = await setup([
-      { statusCode: 200, body: { status: 'Complete', result: 'MASKED' } },
-      { statusCode: 403, body: [{ errorCode: 'INSUFFICIENT_ACCESS', message: 'Record access denied.' }] },
-    ]);
-    let error: unknown;
+  afterEach(() => {
+    expect(request.called || detailLookup.called).to.equal(false);
+    sandbox.restore();
+  });
+
+  for (const status of ['Scheduled', 'Running', 'Complete', 'Error'] as const) {
+    it(`loads exactly the ${status} job identity and status`, async () => {
+      statusLookup.resolves({ jobId, status });
+      expect(await loadFlowVersionJobStatus(connection, jobId)).to.deep.equal({ jobId, status });
+      expect(statusLookup.calledOnceWithExactly(jobId)).to.equal(true);
+    });
+  }
+
+  it('ignores result and error properties entirely', async () => {
+    statusLookup.resolves(
+      Object.defineProperties(
+        { jobId, status: 'Complete' },
+        {
+          result: {
+            enumerable: true,
+            get: () => {
+              throw new Error('Must not read result.');
+            },
+          },
+          error: {
+            enumerable: true,
+            get: () => {
+              throw new Error('Must not read error.');
+            },
+          },
+        }
+      )
+    );
+    expect(await loadFlowVersionJobStatus(connection, jobId)).to.deep.equal({ jobId, status: 'Complete' });
+  });
+
+  it('propagates the status read failure without constructing a completed report', async () => {
+    const failure = new FlowVersionPruneJobRequestError('NOT_FOUND', 'Missing', jobId, true, 404);
+    statusLookup.rejects(failure);
+    let caught: unknown;
     try {
-      await loadFlowVersionJobReport(connection, jobId);
-    } catch (caught) {
-      error = caught;
+      await loadFlowVersionJobStatus(connection, jobId);
+    } catch (error) {
+      caught = error;
     }
-    expect(error).to.be.instanceOf(Error).and.have.property('message', 'Record access denied.');
-    expect(request.callCount).to.equal(2);
-    expect(request.getCalls().map((call) => (call.args[0] as Request).method)).to.deep.equal(['GET', 'GET']);
+    expect(caught).to.equal(failure);
+    expect(statusLookup.calledOnceWithExactly(jobId)).to.equal(true);
   });
 });

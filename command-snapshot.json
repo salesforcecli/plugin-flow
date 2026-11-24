@@ -72,6 +72,7 @@
     "flagChars": ["f", "o", "p"],
     "flags": [
       "api-version",
+      "async",
       "dry-run",
       "flags-dir",
       "flow",
@@ -120,6 +121,7 @@
     "flags": [
       "all",
       "api-version",
+      "async",
       "dry-run",
       "execute",
       "flags-dir",

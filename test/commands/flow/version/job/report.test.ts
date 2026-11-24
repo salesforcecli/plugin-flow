@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { stripVTControlCharacters } from 'node:util';
 import { readFileSync } from 'node:fs';
 import Ajv from 'ajv';
 import { expect } from 'chai';
@@ -31,8 +32,6 @@ import FlowVersionJobReportCommand from '../../../../../src/commands/flow/versio
 import { ConfirmationPrompt } from '../../../../../src/ux/confirmation.js';
 
 const jobId = '08P000000000001';
-const deletedId = '301000000000001';
-const blockedId = '301000000000002AAA';
 const statuses: FlowVersionPruneJobStatus[] = ['Scheduled', 'Running', 'Complete', 'Error'];
 const validateReport = new Ajv({ allErrors: true }).compile(
   JSON.parse(
@@ -44,6 +43,7 @@ describe('flow version job report command', () => {
   const sandbox = sinon.createSandbox();
   const args = ['--target-org', 'source', '--api-version', '69.0', '--job-id', jobId];
   let lookup: sinon.SinonStub;
+  let legacyLookup: sinon.SinonStub;
   let submit: sinon.SinonStub;
   let list: sinon.SinonStub;
   let confirm: sinon.SinonStub;
@@ -57,11 +57,6 @@ describe('flow version job report command', () => {
   let originalExitCode: typeof process.exitCode;
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK'] as const;
   let originalSignalListeners: Map<(typeof signals)[number], NodeJS.SignalsListener[]>;
-
-  const setJob = (status: FlowVersionPruneJobStatus, result: string | null = null, error: string | null = null) => {
-    lookup.resolves({ jobId, status, result: 'MASKED' });
-    request.resolves({ Status: status, Result: result, Error: error });
-  };
 
   const failure = async (commandArgs: string[]): Promise<Error & { exitCode?: number; data?: unknown }> => {
     let caught: unknown;
@@ -85,9 +80,12 @@ describe('flow version job report command', () => {
     getConnection = sandbox.stub().returns({ getApiVersion: () => apiVersion, request });
     sandbox.stub(Org, 'create').resolves({ getConnection, getUsername: () => username } as unknown as Org);
     lookup = sandbox
-      .stub(ConnectFlowVersionPruneJobClient.prototype, 'getOperation')
+      .stub(ConnectFlowVersionPruneJobClient.prototype, 'getOperationStatus')
       .resolves({ jobId, status: 'Scheduled' });
     lookup.onSecondCall().rejects(new Error('Job report must not poll or retry the lookup.'));
+    legacyLookup = sandbox
+      .stub(ConnectFlowVersionPruneJobClient.prototype, 'getOperation')
+      .rejects(new Error('Must not read operation result or error fields.'));
     submit = sandbox
       .stub(ConnectFlowVersionPruneJobClient.prototype, 'submitPrune')
       .rejects(new Error('Must not submit.'));
@@ -96,8 +94,8 @@ describe('flow version job report command', () => {
   });
 
   afterEach(() => {
-    expect(submit.called || list.called || confirm.called).to.equal(false);
-    for (const call of request.getCalls()) expect((call.args[0] as { method: string }).method).to.equal('GET');
+    expect(submit.called || list.called || confirm.called || legacyLookup.called).to.equal(false);
+    expect(request.called).to.equal(false);
     sandbox.restore();
     process.exitCode = originalExitCode;
     for (const signal of signals) {
@@ -109,24 +107,12 @@ describe('flow version job report command', () => {
 
   for (const status of statuses) {
     for (const json of [false, true]) {
-      it(`reports ${status} in ${json ? 'JSON' : 'console'} without polling or mutations`, async () => {
-        setJob(status);
+      it(`reports only ${status} facts in ${json ? 'JSON' : 'console'} without polling or mutations`, async () => {
+        lookup.resolves({ jobId, status });
         const result = await FlowVersionJobReportCommand.run([...args, ...(json ? ['--json'] : [])]);
-        expect(result).to.deep.equal({
-          jobId,
-          jobStatus: status,
-          status,
-          targetOrg: username,
-          apiVersion,
-          error: null,
-          truncated: false,
-          versions: [],
-          warnings: [],
-          notes: [],
-        });
+        expect(result).to.deep.equal({ jobId, status, targetOrg: username, apiVersion });
         expect(lookup.calledOnceWithExactly(jobId)).to.equal(true);
         expect(getConnection.calledOnceWithExactly('69.0')).to.equal(true);
-        expect(request.callCount).to.equal(status === 'Scheduled' || status === 'Running' ? 0 : 1);
         expect(process.exitCode).to.equal(status === 'Error' ? 1 : 0);
         expect(validateReport(result), JSON.stringify(validateReport.errors)).to.equal(true);
         if (json) {
@@ -135,100 +121,57 @@ describe('flow version job report command', () => {
         } else {
           expect(log.calledOnce).to.equal(true);
           expect(logJson.called).to.equal(false);
-          const output = String(log.firstCall.args[0]);
+          const output = stripVTControlCharacters(String(log.firstCall.args[0]));
           expect(output).to.include(`Job ID: ${jobId}`).and.include(`Status: ${status}`).and.include(username);
+          expect(output).to.include('API: 69.0');
           expect(output.startsWith('\n') && output.endsWith('\n')).to.equal(true);
+          expect(output).not.to.match(/Warning:|Version ID|Outcome|Reason|MASKED|DELETED|BLOCKED|FAILED|Job error:/);
         }
       });
     }
   }
 
   for (const json of [false, true]) {
-    it(`reports a Complete prune with deleted and blocked versions in ${json ? 'JSON' : 'console'}`, async () => {
-      setJob(
-        'Complete',
-        `Account_Onboarding ${deletedId} DELETED\nAccount_Onboarding ${blockedId} BLOCKED HAS_INTERVIEWS`
-      );
-      const result = await FlowVersionJobReportCommand.run([...args, ...(json ? ['--json'] : [])]);
-      expect(result.versions).to.deep.equal([
-        { flowApiName: 'Account_Onboarding', versionId: deletedId, outcome: 'DELETED', reason: null },
-        { flowApiName: 'Account_Onboarding', versionId: blockedId, outcome: 'BLOCKED', reason: 'HAS_INTERVIEWS' },
-      ]);
-      expect(result.jobStatus).to.equal('Complete');
-      expect(result.error).to.equal(null);
-      expect(validateReport(result), JSON.stringify(validateReport.errors)).to.equal(true);
-      expect(process.exitCode).to.equal(0);
-      if (json) expect(log.called || logToStderr.called).to.equal(false);
-      else {
-        const output = String(log.firstCall.args[0]);
-        for (const value of ['Account_Onboarding', deletedId, blockedId, 'DELETED', 'BLOCKED', 'HAS_INTERVIEWS'])
-          expect(output).to.include(value);
-        expect(output.indexOf('Status: Complete')).to.be.lessThan(output.indexOf('HAS_INTERVIEWS'));
-      }
-    });
-
-    it(`reports Complete bulk-delete results in ${json ? 'JSON' : 'console'}`, async () => {
-      setJob('Complete', `BULK_DELETE ${blockedId} FAILED NOT_FOUND\nDELETE ${deletedId} DELETED`);
-      const result = await FlowVersionJobReportCommand.run([...args, ...(json ? ['--json'] : [])]);
-      expect(result.versions).to.deep.equal([
-        { flowApiName: null, versionId: blockedId, outcome: 'FAILED', reason: 'NOT_FOUND' },
-        { flowApiName: null, versionId: deletedId, outcome: 'DELETED', reason: null },
-      ]);
-      expect(validateReport(result), JSON.stringify(validateReport.errors)).to.equal(true);
-      if (!json)
-        expect(String(log.firstCall.args[0])).to.include('NOT_FOUND').and.include('FAILED').and.include('DELETED');
-    });
-
-    it(`reports an Error job with an empty result in ${json ? 'JSON' : 'console'}`, async () => {
-      setJob('Error', '', 'The server job exceeded its execution timeout.');
-      const result = await FlowVersionJobReportCommand.run([...args, ...(json ? ['--json'] : [])]);
-      expect(result.error).to.equal('The server job exceeded its execution timeout.');
-      expect(result.versions).to.deep.equal([]);
-      expect(process.exitCode).to.equal(1);
-      expect(validateReport(result), JSON.stringify(validateReport.errors)).to.equal(true);
-      if (!json) expect(String(log.firstCall.args[0])).to.include(`Job error: ${result.error}`);
-    });
-
-    it(`reports truncation as a warning in ${json ? 'JSON' : 'console'}`, async () => {
-      setJob(
-        'Complete',
-        `Account_Onboarding ${deletedId} DELETED\nPRUNE stopped after 500 versions; run the job again for the rest\nresult truncated`
-      );
-      const result = await FlowVersionJobReportCommand.run([...args, ...(json ? ['--json'] : [])]);
-      expect(result.truncated).to.equal(true);
-      expect(result.versions).to.have.length(1);
-      expect(result.warnings).to.deep.equal([
-        'PRUNE stopped after 500 versions; run the job again for the rest',
-        'result truncated',
-      ]);
-      expect(validateReport(result), JSON.stringify(validateReport.errors)).to.equal(true);
-      if (!json)
-        expect(String(log.firstCall.args[0])).to.include('Warning: result truncated').and.include('run the job again');
-    });
+    for (const extra of [
+      { result: 'MASKED', error: 'MASKED' },
+      { result: 'DELETE 301000000000001 DELETED', error: 'Unexpected raw error' },
+      { result: null },
+      { result: '' },
+      { result: { unsupported: true }, error: 42 },
+    ]) {
+      it(`ignores result and error in ${json ? 'JSON' : 'console'}: ${JSON.stringify(extra)}`, async () => {
+        lookup.resolves({ jobId, status: 'Complete', ...extra });
+        const result = await FlowVersionJobReportCommand.run([...args, ...(json ? ['--json'] : [])]);
+        expect(result).to.deep.equal({ jobId, status: 'Complete', targetOrg: username, apiVersion });
+        expect(process.exitCode).to.equal(0);
+        if (!json) expect(String(log.firstCall.args[0])).not.to.match(/MASKED|DELETED|Warning:|result|error/);
+      });
+    }
   }
 
-  for (const status of ['Scheduled', 'Running'] as const) {
-    it(`does not invent outcomes for a ${status} job even when the response has partial results`, async () => {
-      lookup.resolves({ jobId, status, result: `Account_Onboarding ${deletedId} DELETED` });
-      const result = await FlowVersionJobReportCommand.run([...args, '--json']);
-      expect(result.versions).to.deep.equal([]);
-      expect(result.error).to.equal(null);
-      expect(request.called).to.equal(false);
-    });
-  }
-
-  it('shows the stored job error before partially completed version outcomes', async () => {
-    setJob(
-      'Error',
-      `Account_Onboarding ${deletedId} DELETED\nAccount_Onboarding ${blockedId} FAILED DELETE_ERROR`,
-      'A later flow failed.'
+  it('never accesses result or error properties while displaying status', async () => {
+    lookup.resolves(
+      Object.defineProperties(
+        { jobId, status: 'Complete' },
+        {
+          result: {
+            enumerable: true,
+            get: () => {
+              throw new Error('Must not read result.');
+            },
+          },
+          error: {
+            enumerable: true,
+            get: () => {
+              throw new Error('Must not read error.');
+            },
+          },
+        }
+      )
     );
     const result = await FlowVersionJobReportCommand.run(args);
-    const output = String(log.firstCall.args[0]);
-    expect(result.versions).to.have.length(2);
-    expect(output.indexOf('Status: Error')).to.be.lessThan(output.indexOf('Job error: A later flow failed.'));
-    expect(output.indexOf('Job error: A later flow failed.')).to.be.lessThan(output.indexOf(deletedId));
-    expect(output).to.include('FAILED').and.include('DELETE_ERROR');
+    expect(result).to.deep.equal({ jobId, status: 'Complete', targetOrg: username, apiVersion });
+    expect(process.exitCode).to.equal(0);
   });
 
   it('requires a job id and performs no lookup when it is absent', async () => {
@@ -298,32 +241,21 @@ describe('flow version job report command', () => {
     expect(log.called).to.equal(false);
   });
 
-  it('fails rather than treating unreadable stored outcomes as successful deletions', async () => {
-    setJob('Complete');
-    request.resolves({ Status: 'Complete', Result: 'MASKED', Error: null });
-    const error = await failure(args);
-    expect(error.name).to.equal('INVALID_FLOW_JOB_REPORT_RESPONSE');
-    expect(error.exitCode).to.equal(1);
-    expect(log.called).to.equal(false);
-  });
-
   it('uses the actual connection API version and org label fallback', async () => {
     username = undefined;
     apiVersion = '68.0';
     const result = await FlowVersionJobReportCommand.run(['-o', 'source', '--api-version', '68.0', '--job-id', jobId]);
-    expect(result).to.include({ targetOrg: 'authenticated org', apiVersion: '68.0' });
+    expect(result).to.deep.equal({ jobId, status: 'Scheduled', targetOrg: 'authenticated org', apiVersion: '68.0' });
     expect(getConnection.calledOnceWithExactly('68.0')).to.equal(true);
   });
 
-  it('removes terminal controls from the human-readable error and label without changing JSON facts', async () => {
-    username = 'unit\u001b[31m@example.invalid\nsecond';
-    const rawError = 'Failed.\u001b[31mDetails\u001b[0m\r\u0007\u202e';
-    setJob('Error', null, rawError);
+  it('sanitizes terminal controls in the org label without changing the JSON fact', async () => {
+    username = 'unit\u001b[31m@example.invalid\nsecond\u0007\u202e';
     const result = await FlowVersionJobReportCommand.run(args);
     const output = String(log.firstCall.args[0]);
-    for (const control of ['\u001b', '\u0007', '\u202e', '\r']) expect(output).not.to.include(control);
+    for (const control of ['\u001b[31m', '\u0007', '\u202e', '\r']) expect(output).not.to.include(control);
     expect(output).not.to.include('\nsecond');
-    expect(output).to.include('unit@example.invalid second').and.include('Failed.Details');
-    expect(result.error).to.equal(rawError);
+    expect(output).to.include('unit@example.invalid second');
+    expect(result.targetOrg).to.equal(username);
   });
 });

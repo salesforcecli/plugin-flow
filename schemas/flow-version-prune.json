@@ -1,7 +1,300 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$ref": "#/definitions/FlowVersionMutationReport",
+  "$ref": "#/definitions/FlowVersionPruneCommandResult",
   "definitions": {
+    "FlowVersionPruneCommandResult": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/FlowVersionCommandResult"
+        },
+        {
+          "$ref": "#/definitions/FlowVersionAsyncPruneReport"
+        }
+      ]
+    },
+    "FlowVersionCommandResult": {
+      "type": "object",
+      "properties": {
+        "flow": {
+          "type": "string"
+        },
+        "jobId": {
+          "type": "string",
+          "description": "Present when a normal deletion was submitted as a durable Core job."
+        },
+        "jobStatus": {
+          "$ref": "#/definitions/FlowVersionJobStatus"
+        },
+        "status": {
+          "$ref": "#/definitions/FlowVersionJobStatus",
+          "description": "Raw Core job status; version outcomes are reported separately."
+        },
+        "versions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FlowVersionCommandVersionResult"
+          }
+        },
+        "jobError": {
+          "type": ["string", "null"]
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FlowVersionCommandRow"
+          }
+        },
+        "summary": {
+          "type": "object",
+          "properties": {
+            "succeeded": {
+              "type": "number"
+            },
+            "blocked": {
+              "type": "number"
+            },
+            "failed": {
+              "type": "number"
+            },
+            "unconfirmed": {
+              "type": "number"
+            },
+            "kept": {
+              "type": "number"
+            }
+          },
+          "required": ["succeeded", "blocked", "failed", "unconfirmed"],
+          "additionalProperties": false
+        },
+        "rule": {
+          "type": "object",
+          "properties": {
+            "keepLatest": {
+              "type": "number"
+            },
+            "olderThan": {
+              "type": "string"
+            }
+          },
+          "required": ["keepLatest", "olderThan"],
+          "additionalProperties": false
+        },
+        "versionCountBefore": {
+          "type": ["number", "null"]
+        },
+        "versionCountAfter": {
+          "type": ["number", "null"]
+        }
+      },
+      "required": ["flow", "dryRun", "results", "summary"],
+      "additionalProperties": false
+    },
+    "FlowVersionJobStatus": {
+      "type": "string",
+      "enum": ["Scheduled", "Running", "Complete", "Error"]
+    },
+    "FlowVersionCommandVersionResult": {
+      "type": "object",
+      "properties": {
+        "versionId": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": ["DELETED", "BLOCKED", "FAILED"]
+        },
+        "reason": {
+          "type": ["string", "null"]
+        }
+      },
+      "required": ["versionId", "outcome", "reason"],
+      "additionalProperties": false
+    },
+    "FlowVersionCommandRow": {
+      "type": "object",
+      "properties": {
+        "versionNumber": {
+          "type": "number"
+        },
+        "deletable": {
+          "type": "boolean",
+          "description": "Exact C1 list facts displayed during normal-deletion preview."
+        },
+        "reasonCode": {
+          "type": ["string", "null"]
+        },
+        "message": {
+          "type": ["string", "null"]
+        },
+        "savedInterviewCount": {
+          "type": ["number", "null"]
+        },
+        "action": {
+          "type": "string",
+          "enum": ["delete", "keep", "blocked"]
+        },
+        "outcome": {
+          "type": "string",
+          "enum": ["succeeded", "blocked", "failed", "unconfirmed"]
+        },
+        "blockingReasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PublicBlockingReason"
+          }
+        },
+        "error": {
+          "type": "string"
+        },
+        "keepReason": {
+          "type": "string",
+          "enum": ["active", "latest", "recent"]
+        }
+      },
+      "required": ["versionNumber"],
+      "additionalProperties": false
+    },
+    "PublicBlockingReason": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "count": {
+          "type": ["number", "null"]
+        }
+      },
+      "required": ["code"],
+      "additionalProperties": false
+    },
+    "FlowVersionAsyncPruneReport": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "type": "string",
+          "const": "1"
+        },
+        "mode": {
+          "type": "string",
+          "const": "ASYNC_PRUNE"
+        },
+        "targetOrg": {
+          "type": "string"
+        },
+        "apiVersion": {
+          "type": "string"
+        },
+        "flow": {
+          "type": ["string", "null"]
+        },
+        "rule": {
+          "type": "object",
+          "properties": {
+            "keepLatest": {
+              "type": ["number", "null"]
+            },
+            "olderThanDays": {
+              "type": "number"
+            },
+            "ageBasis": {
+              "type": "string",
+              "const": "CREATED_DATE"
+            }
+          },
+          "required": ["keepLatest", "olderThanDays", "ageBasis"],
+          "additionalProperties": false
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "confirmed": {
+          "type": "boolean"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": ["previewed", "queued", "error", "cancelled", "timed_out", "interrupted"]
+        },
+        "jobId": {
+          "type": ["string", "null"]
+        },
+        "submission": {
+          "type": "string",
+          "enum": ["not_submitted", "acknowledged", "unconfirmed"]
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FlowVersionPruneJobStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "preview": {
+          "$ref": "#/definitions/FlowVersionMutationReport",
+          "description": "Existing CLI retention preview; the queued job re-evaluates under the server policy."
+        },
+        "versions": {
+          "type": "null",
+          "description": "No post-submission catalog read is performed. Retained for async report compatibility."
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": ["code", "message"],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "contractVersion",
+        "mode",
+        "targetOrg",
+        "apiVersion",
+        "flow",
+        "rule",
+        "dryRun",
+        "confirmed",
+        "outcome",
+        "jobId",
+        "submission",
+        "status",
+        "preview",
+        "versions",
+        "error",
+        "warnings"
+      ],
+      "additionalProperties": false
+    },
+    "FlowVersionPruneJobStatus": {
+      "$ref": "#/definitions/FlowVersionJobStatus"
+    },
     "FlowVersionMutationReport": {
       "type": "object",
       "properties": {

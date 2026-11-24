@@ -35,7 +35,7 @@ export const flowVersionNutSettings = (
   const targetOrg = values.FLOW_VERSION_NUT_TARGET_ORG!;
   const flowApiName = values.FLOW_VERSION_NUT_FLOW!;
   const versionText = values.FLOW_VERSION_NUT_VERSIONS!;
-  const apiVersion = values[apiKey] ?? '67.0';
+  const apiVersion = values[apiKey] ?? '69.0';
   // execCmd accepts a shell string, so reject metacharacters and option-like fixture values.
   if (!/^[A-Za-z0-9][A-Za-z0-9_.@+-]{0,254}$/.test(targetOrg))
     throw new Error(
@@ -52,7 +52,7 @@ export const flowVersionNutSettings = (
     new Set(versions).size !== versions.length
   )
     throw new Error('FLOW_VERSION_NUT_VERSIONS must contain 1 to 200 distinct safe integer version numbers.');
-  if (!/^\d{2,3}\.0$/.test(apiVersion) || Number(apiVersion) < 67)
-    throw new Error('FLOW_VERSION_NUT_API_VERSION must be a supported numeric API version such as 67.0.');
+  if (!/^\d{2,3}\.0$/.test(apiVersion) || Number(apiVersion) < 69)
+    throw new Error('FLOW_VERSION_NUT_API_VERSION must be a supported numeric API version such as 69.0.');
   return { targetOrg, flowApiName, versions, apiVersion };
 };

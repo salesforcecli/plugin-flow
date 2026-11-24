@@ -28,13 +28,19 @@ type Reply = { statusCode: number; body: string } | Error | undefined;
 
 const coreReply = (results: unknown[], statusCode = 201): Reply => ({
   statusCode,
-  body: JSON.stringify({ contractVersion: '1', results }),
+  body: JSON.stringify({ results }),
 });
-const deleted = (id = versionId, reasonCode: string | null = null) => ({
+const deleted = (id = versionId) => ({
+  versionId: id,
+  status: 'DELETED',
+  reason: null,
+  message: null,
+});
+const deletedDomainResult = (id = versionId) => ({
   versionId: id,
   outcome: 'DELETED',
-  reasonCode,
-  message: reasonCode === 'ALREADY_DELETED' ? 'This version is already deleted.' : null,
+  reasonCode: null,
+  message: null,
   evidence: [],
 });
 
@@ -52,7 +58,7 @@ describe('C2 Core bulk deletion through the installed authenticated Connection',
       connectionOptions: {
         instanceUrl: 'https://flow-c2-unit-test.invalid',
         accessToken: 'unit-test-only-not-a-credential',
-        version: '67.0',
+        version: '69.0',
       },
     });
     await connection.init();
@@ -92,58 +98,86 @@ describe('C2 Core bulk deletion through the installed authenticated Connection',
     return caught as FlowVersionDeleteRequestError;
   };
 
-  it('sends one authenticated POST and accepts Core HTTP 201 without replacing the shared transport', async () => {
-    const { connection, adapter, request, originalTransport } = await setup([coreReply([deleted()])]);
-    expect(await adapter.deleteVersions(targets)).to.deep.equal([deleted()]);
-    expect(request.calledOnce).to.equal(true);
-    const native = request.firstCall.args[0] as NativeRequest;
-    expect(native.method).to.equal('POST');
-    expect(native.url).to.equal(
-      'https://flow-c2-unit-test.invalid/services/data/v67.0/connect/interaction/flow-versions/delete'
-    );
-    expect(JSON.parse(native.body!)).to.deep.equal({
-      contractVersion: '1',
-      targets: targets.map((target) => ({ versionId: target.versionId })),
+  for (const statusCode of [200, 201]) {
+    it(`sends one authenticated POST and accepts Core HTTP ${statusCode} without replacing the shared transport`, async () => {
+      const { connection, adapter, request, originalTransport } = await setup([coreReply([deleted()], statusCode)]);
+      expect(await adapter.deleteVersions(targets)).to.deep.equal([deletedDomainResult()]);
+      expect(request.calledOnce).to.equal(true);
+      const native = request.firstCall.args[0] as NativeRequest;
+      expect(native.method).to.equal('POST');
+      expect(native.url).to.equal(
+        'https://flow-c2-unit-test.invalid/services/data/v69.0/connect/interaction/flow-versions/delete'
+      );
+      expect(JSON.parse(native.body!)).to.deep.equal({ versionIds: [versionId] });
+      expect(native.headers?.Authorization).to.equal('Bearer unit-test-only-not-a-credential');
+      expect(Object.entries(native.headers ?? {}).find(([key]) => key.toLowerCase() === 'content-type')?.[1]).to.equal(
+        'application/json'
+      );
+      const options = request.firstCall.args[1] as {
+        followRedirect: boolean;
+        retry: { methods: string[]; maxRetries: number };
+        transport: unknown;
+      };
+      expect(options.followRedirect).to.equal(false);
+      expect(options.retry).to.deep.equal({ methods: [], maxRetries: 0 });
+      expect(options.transport).not.to.equal(originalTransport);
+      // eslint-disable-next-line no-underscore-dangle
+      expect(connection._transport).to.equal(originalTransport);
     });
-    expect(native.headers?.Authorization).to.equal('Bearer unit-test-only-not-a-credential');
-    expect(Object.entries(native.headers ?? {}).find(([key]) => key.toLowerCase() === 'content-type')?.[1]).to.equal(
-      'application/json'
-    );
-    const options = request.firstCall.args[1] as {
-      followRedirect: boolean;
-      retry: { methods: string[]; maxRetries: number };
-      transport: unknown;
-    };
-    expect(options.followRedirect).to.equal(false);
-    expect(options.retry).to.deep.equal({ methods: [], maxRetries: 0 });
-    expect(options.transport).not.to.equal(originalTransport);
-    // eslint-disable-next-line no-underscore-dangle
-    expect(connection._transport).to.equal(originalTransport);
-  });
+  }
 
-  it('preserves mixed Core outcomes in request order, including an already deleted acknowledgement', async () => {
+  it('normalizes mixed Core statuses and preserves request order, including NOT_FOUND failure', async () => {
     const ids = [versionId, '301000000000003AAA', '301000000000004AAA', '301000000000005AAA'];
     const results = [
       deleted(ids[0]),
-      { ...deleted(ids[1]), outcome: 'BLOCKED', reasonCode: 'HAS_INTERVIEWS', message: 'Saved interviews remain.' },
-      { ...deleted(ids[2]), outcome: 'ERROR', reasonCode: 'DELETE_ERROR', message: 'Deletion failed.' },
-      deleted(ids[3], 'ALREADY_DELETED'),
+      { ...deleted(ids[1]), status: 'BLOCKED', reason: 'HAS_INTERVIEWS', message: 'Saved interviews remain.' },
+      { ...deleted(ids[2]), status: 'FAILED', reason: 'DELETE_ERROR', message: 'Deletion failed.' },
+      { ...deleted(ids[3]), status: 'FAILED', reason: 'NOT_FOUND', message: null },
     ];
     const { adapter, request } = await setup([coreReply(results)]);
     expect(
       await adapter.deleteVersions(ids.map((id) => ({ versionId: id, expectedDefinitionId: definitionId })))
-    ).to.deep.equal(results);
+    ).to.deep.equal([
+      deletedDomainResult(ids[0]),
+      {
+        ...deletedDomainResult(ids[1]),
+        outcome: 'BLOCKED',
+        reasonCode: 'HAS_INTERVIEWS',
+        message: 'Saved interviews remain.',
+      },
+      { ...deletedDomainResult(ids[2]), outcome: 'ERROR', reasonCode: 'DELETE_ERROR', message: 'Deletion failed.' },
+      { ...deletedDomainResult(ids[3]), outcome: 'ERROR', reasonCode: 'NOT_FOUND', message: null },
+    ]);
     expect(request.calledOnce).to.equal(true);
   });
 
   it('retains a conclusive native HTTP 400 rejection after the SDK drops the status', async () => {
     const { adapter, request } = await setup([
-      { statusCode: 400, body: JSON.stringify([{ errorCode: 'BAD_REQUEST', message: 'contractVersion must be 1' }]) },
+      {
+        statusCode: 400,
+        body: JSON.stringify([{ errorCode: 'BAD_REQUEST', message: 'Flow Version Management is not enabled' }]),
+      },
     ]);
     const error = await caughtDelete(adapter);
     expect(error.code).to.equal('BAD_REQUEST');
-    expect(error.message).to.equal('contractVersion must be 1');
+    expect(error.message).to.equal('Flow Version Management is not enabled');
     expect(error.statusCode).to.equal(400);
+    expect(error.outcomeConfirmed).to.equal(true);
+    expect(error.requestSent).to.equal(true);
+    expect(request.calledOnce).to.equal(true);
+  });
+
+  it('retains a whole-request HTTP 403 permission rejection without retrying or fabricating per-version results', async () => {
+    const { adapter, request } = await setup([
+      {
+        statusCode: 403,
+        body: JSON.stringify([{ errorCode: 'INSUFFICIENT_ACCESS', message: 'Delete Flows permission is required.' }]),
+      },
+    ]);
+    const error = await caughtDelete(adapter);
+    expect(error.code).to.equal('INSUFFICIENT_ACCESS');
+    expect(error.message).to.equal('Delete Flows permission is required.');
+    expect(error.statusCode).to.equal(403);
     expect(error.outcomeConfirmed).to.equal(true);
     expect(error.requestSent).to.equal(true);
     expect(request.calledOnce).to.equal(true);
@@ -184,7 +218,7 @@ describe('C2 Core bulk deletion through the installed authenticated Connection',
     }
   });
 
-  it('preserves native session refresh and the final HTTP 201 acknowledgement', async () => {
+  it('allows session refresh but blocks native mutation replay before a second POST', async () => {
     const { connection, adapter, request, originalTransport } = await setup([
       { statusCode: 401, body: JSON.stringify([{ errorCode: 'INVALID_SESSION_ID', message: 'Session expired.' }]) },
       coreReply([deleted()]),
@@ -193,9 +227,13 @@ describe('C2 Core bulk deletion through the installed authenticated Connection',
     Object.assign(connection, {
       _refreshDelegate: { isRefreshing: () => false, refresh, waitRefresh: async () => undefined },
     });
-    await adapter.deleteVersions(targets);
+    const error = await caughtDelete(adapter);
     expect(refresh.calledOnce).to.equal(true);
-    expect(request.callCount).to.equal(2);
+    expect(error.code).to.equal('DELETION_RESUBMISSION_BLOCKED');
+    expect(error.statusCode).to.equal(401);
+    expect(error.outcomeConfirmed).to.equal(false);
+    expect(error.requestSent).to.equal(true);
+    expect(request.calledOnce).to.equal(true);
     // eslint-disable-next-line no-underscore-dangle
     expect(connection._transport).to.equal(originalTransport);
     for (const call of request.getCalls()) {
@@ -204,7 +242,7 @@ describe('C2 Core bulk deletion through the installed authenticated Connection',
     }
   });
 
-  it('does not reuse a stale 401 status when the refreshed POST loses its response', async () => {
+  it('retains the first HTTP 401 when an attempted auth replay is blocked', async () => {
     const { connection, adapter, request } = await setup([
       { statusCode: 401, body: JSON.stringify([{ errorCode: 'INVALID_SESSION_ID', message: 'Session expired.' }]) },
       new Error('Connection closed before the response arrived.'),
@@ -215,9 +253,10 @@ describe('C2 Core bulk deletion through the installed authenticated Connection',
     });
     const error = await caughtDelete(adapter);
     expect(refresh.calledOnce).to.equal(true);
-    expect(request.callCount).to.equal(2);
+    expect(request.calledOnce).to.equal(true);
+    expect(error.code).to.equal('DELETION_RESUBMISSION_BLOCKED');
     expect(error.outcomeConfirmed).to.equal(false);
-    expect(error.statusCode).to.equal(null);
+    expect(error.statusCode).to.equal(401);
     expect(error.requestSent).to.equal(true);
   });
 
@@ -237,7 +276,8 @@ describe('C2 Core bulk deletion through the installed authenticated Connection',
     ['missing item', coreReply([])],
     ['wrong identity', coreReply([deleted('301000000000003AAA')])],
     ['old HTTP 204', { statusCode: 204, body: '' }],
-    ['wrong HTTP 200', coreReply([deleted()], 200)],
+    ['pending HTTP 202', coreReply([deleted()], 202)],
+    ['old wire outcome', coreReply([deletedDomainResult()])],
   ] as Array<[string, Reply]>) {
     it(`reports ${name} as an uncertain mutation and sends no retry`, async () => {
       const { adapter, request } = await setup([response]);
