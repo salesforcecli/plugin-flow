@@ -179,8 +179,12 @@ describe('flow version prune --async command', () => {
       const report = await runAsync([...args, ...approval, '--dry-run', '--json']);
       expect(report).to.include({ dryRun: true, confirmed: false, outcome: 'previewed', jobId: null, status: null });
       expect(report.versions).to.equal(null);
-      expect(report.preview).to.include({ mode: 'RETENTION', outcome: 'previewed', dryRun: true, confirmed: false });
-      expect(report.preview.summary).to.include({ wouldDelete: 1, kept: 5, succeeded: 0 });
+      expect(report).not.to.have.property('preview');
+      expect(report.summary).to.deep.equal({ succeeded: 0, blocked: 0, failed: 0, unconfirmed: 0, kept: 5 });
+      expect(report.results.filter((row) => row.action === 'delete')).to.have.lengthOf(1);
+      expect(report.results.every((row) => row.outcome === undefined)).to.equal(true);
+      expect(report.rule).to.deep.equal({ keepLatest: 5, olderThan: '90d' });
+      expect(report.serverPolicy).to.deep.equal({ keepLatest: null, olderThanDays: 90, ageBasis: 'CREATED_DATE' });
       expect(
         plan.calledOnceWithExactly(
           { flowName: 'Invoice' },
@@ -196,12 +200,80 @@ describe('flow version prune --async command', () => {
     });
   }
 
+  it('uses the same public preview fields for synchronous and asynchronous dry runs', async () => {
+    const synchronous = await FlowVersionPrune.run([
+      ...args.filter((argument) => argument !== '--async'),
+      '--dry-run',
+      '--json',
+    ]);
+    const asynchronous = await runAsync([...args, '--dry-run', '--json']);
+
+    for (const field of [
+      'flow',
+      'dryRun',
+      'results',
+      'summary',
+      'rule',
+      'versionCountBefore',
+      'versionCountAfter',
+    ] as const)
+      expect(asynchronous[field], field).to.deep.equal(synchronous[field]);
+    expect(asynchronous).not.to.have.property('preview');
+    expect(validateReport(synchronous), JSON.stringify(validateReport.errors)).to.equal(true);
+    expect(validateReport(asynchronous), JSON.stringify(validateReport.errors)).to.equal(true);
+    expect(submit.called || operation.called || execute.called || confirm.called).to.equal(false);
+  });
+
+  it('identifies each Flow in org-wide preview rows even when version numbers overlap', async () => {
+    plan.callsFake((scope, policy) => {
+      const planned = retentionFixture(scope as RetentionScope, policy as RetentionPolicy);
+      const first = planned.flows[0];
+      planned.flows.push({
+        ...first,
+        definitionId: '300000000000002AAA',
+        apiName: 'Refund',
+        label: 'Refund',
+        versions: first.versions.map((version) => ({
+          ...version,
+          versionId: `301${String(version.versionNumber + 100).padStart(12, '0')}AAA`,
+        })),
+      });
+      return Promise.resolve(planned);
+    });
+    const report = await runAsync([
+      '-o',
+      'source',
+      '--all',
+      '--async',
+      '--keep-latest',
+      '2',
+      '--older-than',
+      '0d',
+      '--dry-run',
+      '--json',
+    ]);
+
+    expect(report.flow).to.equal(null);
+    expect(report.results).to.have.lengthOf(12);
+    expect(report.results.filter((row) => row.flow === 'Invoice')).to.have.lengthOf(6);
+    expect(report.results.filter((row) => row.flow === 'Refund')).to.have.lengthOf(6);
+    expect(report.results.filter((row) => row.versionNumber === 1).map((row) => row.flow)).to.deep.equal([
+      'Invoice',
+      'Refund',
+    ]);
+    expect(report.summary).to.deep.equal({ succeeded: 0, blocked: 0, failed: 0, unconfirmed: 0, kept: 4 });
+    expect(report.rule).to.deep.equal({ keepLatest: 2, olderThan: '0d' });
+    expect(report.serverPolicy).to.deep.equal({ keepLatest: 2, olderThanDays: 0, ageBasis: 'CREATED_DATE' });
+    expect(validateReport(report), JSON.stringify(validateReport.errors)).to.equal(true);
+    expect(submit.called || execute.called || operation.called).to.equal(false);
+  });
+
   it('previews with no terminal and no explicit noninteractive approval', async () => {
     const report = await runAsync(args);
     expect(report.dryRun).to.equal(true);
     expect(plan.calledOnce).to.equal(true);
     expect(list.called).to.equal(false);
-    expect(report.preview.outcome).to.equal('previewed');
+    expect(report.summary).to.include({ succeeded: 0, kept: 5 });
     expect(submit.called || operation.called || confirm.called).to.equal(false);
   });
 
@@ -239,7 +311,8 @@ describe('flow version prune --async command', () => {
     expect(report).to.include({ confirmed: false, outcome: 'cancelled', jobId: null });
     expect(plan.calledOnce).to.equal(true);
     expect(plan.calledBefore(confirm)).to.equal(true);
-    expect(report.preview.outcome).to.equal('previewed');
+    expect(report.results.every((row) => row.outcome === undefined)).to.equal(true);
+    expect(report.summary).to.include({ succeeded: 0, kept: 5 });
     expect(submit.called || operation.called || list.called || execute.called).to.equal(false);
     expect(process.exitCode).to.equal(1);
   });
@@ -258,7 +331,8 @@ describe('flow version prune --async command', () => {
     const report = await runAsync([...args, '--no-prompt', '--json']);
     expect(submit.calledOnceWithExactly({ flowApiName: 'Invoice', olderThanDays: 90 })).to.equal(true);
     expect(submit.firstCall.args[0]).not.to.have.any.keys('keepLatest', 'versionIds');
-    expect(report.rule).to.deep.equal({ keepLatest: null, olderThanDays: 90, ageBasis: 'CREATED_DATE' });
+    expect(report.rule).to.deep.equal({ keepLatest: 5, olderThan: '90d' });
+    expect(report.serverPolicy).to.deep.equal({ keepLatest: null, olderThanDays: 90, ageBasis: 'CREATED_DATE' });
     expect(report).to.include({ confirmed: true, outcome: 'queued', jobId, status: 'Scheduled' });
     expect(
       plan.calledOnceWithExactly(
@@ -294,13 +368,27 @@ describe('flow version prune --async command', () => {
 
   it('queues the approved server policy even when the current CLI preview has no candidates', async () => {
     const report = await runAsync([...args, '--keep-latest', '6', '--no-prompt', '--json']);
-    expect(report.preview.summary).to.include({ wouldDelete: 0, kept: 6, succeeded: 0 });
+    expect(report.summary).to.include({ kept: 6, succeeded: 0 });
+    expect(report.results.every((row) => row.action === 'keep')).to.equal(true);
     expect(submit.calledOnceWithExactly({ flowApiName: 'Invoice', keepLatest: 6, olderThanDays: 90 })).to.equal(true);
     expect(execute.called).to.equal(false);
   });
 
   it('shows one org-wide preview, then queues one job without synchronous per-Flow deletion', async () => {
-    await runAsync(['-o', 'source', '--all', '--async', '--keep-latest', '2', '--older-than', '0d', '-p']);
+    const report = await runAsync([
+      '-o',
+      'source',
+      '--all',
+      '--async',
+      '--keep-latest',
+      '2',
+      '--older-than',
+      '0d',
+      '-p',
+    ]);
+    expect(report.flow).to.equal(null);
+    expect(report.results.every((row) => row.flow === 'Invoice' && row.outcome === undefined)).to.equal(true);
+    expect(report.summary).to.include({ succeeded: 0, kept: 2 });
     expect(submit.calledOnceWithExactly({ keepLatest: 2, olderThanDays: 0 })).to.equal(true);
     expect(submit.firstCall.args[0]).not.to.have.any.keys('flowApiName', 'versionIds');
     expect(operation.called || list.called).to.equal(false);
@@ -320,6 +408,8 @@ describe('flow version prune --async command', () => {
     expect(plan.calledOnce).to.equal(true);
     expect(report).to.include({ outcome: 'queued', jobId, status: 'Scheduled', submission: 'acknowledged' });
     expect(report.versions).to.equal(null);
+    expect(report.summary).to.include({ succeeded: 0, failed: 0, unconfirmed: 0 });
+    expect(report.results.every((row) => row.outcome === undefined)).to.equal(true);
     expect(process.exitCode).to.equal(0);
     const output = log
       .getCalls()
@@ -361,6 +451,10 @@ describe('flow version prune --async command', () => {
     );
     const report = await runAsync([...args, '--no-prompt', '--json']);
     expect(report).to.include({ outcome: 'error', submission: 'unconfirmed' });
+    expect(report).not.to.have.property('preview');
+    expect(report.results).to.have.lengthOf(6);
+    expect(report.results.every((row) => row.outcome === undefined)).to.equal(true);
+    expect(report.summary).to.include({ succeeded: 0, failed: 0, unconfirmed: 0 });
     expect(submit.calledOnce).to.equal(true);
     expect(plan.calledOnce).to.equal(true);
     expect(operation.called || list.called || execute.called).to.equal(false);

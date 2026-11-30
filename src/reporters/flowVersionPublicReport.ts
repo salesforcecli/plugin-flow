@@ -14,9 +14,10 @@
  * limitations under the License.
  */
 
-import type { FlowVersionJobStatus } from '@salesforce/flow-node';
 import type { FlowVersionDeleteCommandReport } from '../commands/flow/version/delete.js';
 import type { FlowVersionPruneCommandReport } from '../commands/flow/version/prune.js';
+import type { FlowVersionAsyncDeleteReport } from '../services/flowVersionAsyncDelete.js';
+import type { FlowVersionAsyncPruneReport } from '../services/flowVersionAsyncPrune.js';
 import type { FlowVersionForceDeleteCommandReport } from '../services/flowVersionForceDeletion.js';
 import {
   projectForceReport,
@@ -28,6 +29,8 @@ import {
 import { publicBlockingReason, type PublicBlockingReason } from './flowVersionReasons.js';
 
 export type FlowVersionCommandRow = {
+  /** Present for an org-wide selection, where version numbers alone are ambiguous. */
+  flow?: string;
   versionNumber: number;
   /** Exact C1 list facts displayed during normal-deletion preview. */
   deletable?: boolean;
@@ -39,6 +42,8 @@ export type FlowVersionCommandRow = {
   blockingReasons?: PublicBlockingReason[];
   error?: string;
   keepReason?: 'active' | 'latest' | 'recent';
+  /** Additional retention protections without a standard keepReason alias. */
+  keepReasons?: Array<{ code: string; message: string }>;
 };
 
 export type FlowVersionCommandVersionResult = {
@@ -48,14 +53,7 @@ export type FlowVersionCommandVersionResult = {
 };
 
 export type FlowVersionCommandResult = {
-  flow: string;
-  /** Present when a normal deletion was submitted as a durable Core job. */
-  jobId?: string;
-  jobStatus?: FlowVersionJobStatus;
-  /** Raw Core job status; version outcomes are reported separately. */
-  status?: FlowVersionJobStatus;
-  versions?: FlowVersionCommandVersionResult[];
-  jobError?: string | null;
+  flow: string | null;
   dryRun: boolean;
   results: FlowVersionCommandRow[];
   summary: { succeeded: number; blocked: number; failed: number; unconfirmed: number; kept?: number };
@@ -63,6 +61,16 @@ export type FlowVersionCommandResult = {
   versionCountBefore?: number | null;
   versionCountAfter?: number | null;
 };
+
+export type FlowVersionAsyncDeleteCommandResult = FlowVersionCommandResult &
+  Omit<FlowVersionAsyncDeleteReport, 'preview'>;
+
+export type FlowVersionAsyncPruneCommandResult = FlowVersionCommandResult &
+  Omit<FlowVersionAsyncPruneReport, 'preview' | 'rule'> & {
+    rule: NonNullable<FlowVersionCommandResult['rule']>;
+    /** The queued job's policy can differ from the advisory CLI preview rule. */
+    serverPolicy: FlowVersionAsyncPruneReport['rule'];
+  };
 
 const keepReason = (row: VersionActionResult): FlowVersionCommandRow['keepReason'] => {
   if (row.keepReason.some((reason) => reason.code === 'ACTIVE_VERSION')) return 'active';
@@ -78,6 +86,7 @@ const customerRow = (row: VersionActionResult, preview: boolean, retention: bool
   if (row.action === 'keep') {
     const reason = keepReason(row);
     if (reason) result.keepReason = reason;
+    else if (row.keepReason.length) result.keepReasons = row.keepReason.map((item) => ({ ...item }));
     return result;
   }
   const blockers = row.blockingReasons
@@ -98,8 +107,10 @@ const customerRow = (row: VersionActionResult, preview: boolean, retention: bool
 };
 
 const project = (legacy: FlowVersionMutationReport, retention: boolean): FlowVersionCommandResult => {
-  if (legacy.flow === null) throw new TypeError('Synchronous version commands require one Flow.');
-  const results = legacy.results.map((row) => customerRow(row, legacy.dryRun, retention));
+  const results = legacy.results.map((row) => ({
+    ...(legacy.flow === null ? { flow: row.flow } : {}),
+    ...customerRow(row, legacy.dryRun, retention),
+  }));
   const summary: FlowVersionCommandResult['summary'] = { succeeded: 0, blocked: 0, failed: 0, unconfirmed: 0 };
   if (retention) summary.kept = results.filter((row) => row.action === 'keep').length;
   for (const row of results) {
@@ -129,7 +140,7 @@ const preserveNormalExecutionDetails = (
   }
 };
 
-/** Public synchronous reports are distinct from the existing async preview contract. */
+/** The same public preview projection is used by synchronous and async commands. */
 export const projectNormalCommandResult = (report: FlowVersionDeleteCommandReport): FlowVersionCommandResult => {
   const result = project(projectNormalReport(report), false);
   if (report.dryRun) {
@@ -161,3 +172,58 @@ export const projectPruneCommandResult = (report: FlowVersionPruneCommandReport)
     versionCountAfter: report.dryRun ? null : count?.versionCountAfter ?? null,
   };
 };
+
+type AsyncSubmissionReport = FlowVersionAsyncDeleteReport | FlowVersionAsyncPruneReport;
+type SubmissionFields =
+  | 'contractVersion'
+  | 'mode'
+  | 'targetOrg'
+  | 'apiVersion'
+  | 'confirmed'
+  | 'outcome'
+  | 'jobId'
+  | 'submission'
+  | 'status'
+  | 'error';
+
+const submissionFields = <T extends AsyncSubmissionReport>(report: T): Pick<T, SubmissionFields> => ({
+  contractVersion: report.contractVersion,
+  mode: report.mode,
+  targetOrg: report.targetOrg,
+  apiVersion: report.apiVersion,
+  confirmed: report.confirmed,
+  outcome: report.outcome,
+  jobId: report.jobId,
+  submission: report.submission,
+  status: report.status,
+  error: report.error === null ? null : { ...report.error },
+});
+
+/** Queue acknowledgement metadata does not turn preview observations into deletion outcomes. */
+export const projectAsyncDeleteCommandResult = (
+  report: FlowVersionAsyncDeleteReport
+): FlowVersionAsyncDeleteCommandResult => ({
+  ...report.preview,
+  ...submissionFields(report),
+  flow: report.flow,
+  dryRun: report.dryRun,
+  results: report.preview.results.map((row) => ({ ...row })),
+  summary: { ...report.preview.summary },
+  queuedVersions: [...report.queuedVersions],
+  versions: report.versions.map((row) => ({ ...row })),
+  notQueued: report.notQueued.map((row) => ({ ...row })),
+});
+
+export const projectAsyncPruneCommandResult = (
+  report: FlowVersionAsyncPruneReport,
+  preview: FlowVersionPruneCommandReport
+): FlowVersionAsyncPruneCommandResult => ({
+  ...projectPruneCommandResult(preview),
+  ...submissionFields(report),
+  flow: report.flow,
+  dryRun: report.dryRun,
+  rule: { keepLatest: preview.plan.policy.keepLatest, olderThan: `${preview.plan.policy.olderThanDays}d` },
+  serverPolicy: { ...report.rule },
+  versions: null,
+  warnings: [...report.warnings],
+});

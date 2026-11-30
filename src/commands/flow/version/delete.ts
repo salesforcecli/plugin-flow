@@ -34,8 +34,10 @@ import {
 } from '../../../reporters/flowVersionMutationReport.js';
 import {
   projectNormalCommandResult,
+  projectAsyncDeleteCommandResult,
   projectForceCommandResult,
   type FlowVersionCommandResult,
+  type FlowVersionAsyncDeleteCommandResult,
 } from '../../../reporters/flowVersionPublicReport.js';
 import { publicBlockingReason } from '../../../reporters/flowVersionReasons.js';
 import {
@@ -63,7 +65,7 @@ export type FlowVersionDeleteCommandReport = {
   deletion: FlowVersionDeleteExecutionReport | null;
 };
 
-export type FlowVersionDeleteCommandResult = FlowVersionCommandResult | FlowVersionAsyncDeleteReport;
+export type FlowVersionDeleteCommandResult = FlowVersionCommandResult | FlowVersionAsyncDeleteCommandResult;
 
 type ArgumentFlag = {
   type: 'option' | 'boolean';
@@ -373,7 +375,7 @@ export default class FlowVersionDelete extends SfCommand<FlowVersionDeleteComman
     jobs: ConnectFlowVersionJobClient,
     approved: boolean,
     json: boolean
-  ): Promise<FlowVersionAsyncDeleteReport> {
+  ): Promise<FlowVersionAsyncDeleteCommandResult> {
     const { plan } = normalReport;
     const previewReport: FlowVersionDeleteCommandReport = { ...normalReport, dryRun: true };
     const resolvedCount = plan.versions.filter((version) => version.versionId !== null).length;
@@ -401,7 +403,7 @@ export default class FlowVersionDelete extends SfCommand<FlowVersionDeleteComman
       preview: projectNormalCommandResult(previewReport),
       error: null,
     };
-    const finish = (): FlowVersionAsyncDeleteReport => {
+    const finish = (): FlowVersionAsyncDeleteCommandResult => {
       process.exitCode =
         report.outcome === 'queued'
           ? report.notQueued.length > 0
@@ -442,7 +444,7 @@ export default class FlowVersionDelete extends SfCommand<FlowVersionDeleteComman
         }
         if (report.error) this.log(`${terminalText(report.error.code)}: ${terminalText(report.error.message)}`);
       }
-      return report;
+      return projectAsyncDeleteCommandResult(report);
     };
     if (!json) this.log(formatVersionDeleteReport(normalReport));
     if (report.dryRun) return finish();

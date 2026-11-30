@@ -164,9 +164,10 @@ describe('flow version delete --async command', () => {
       const report = await runAsync([...args, ...approval, '--dry-run', '--json']);
       expect(report).to.include({ dryRun: true, confirmed: false, outcome: 'previewed', jobId: null, status: null });
       expect(report.queuedVersions).to.deep.equal([]);
-      expect(report.preview).to.include({ flow: 'Invoice', dryRun: true });
-      expect(report.preview.results.map((row) => row.action)).to.deep.equal(['delete', 'blocked', 'blocked']);
-      expect(report.preview.results.every((row) => row.outcome === undefined)).to.equal(true);
+      expect(report).to.include({ flow: 'Invoice', dryRun: true });
+      expect(report).not.to.have.property('preview');
+      expect(report.results.map((row) => row.action)).to.deep.equal(['delete', 'blocked', 'blocked']);
+      expect(report.results.every((row) => row.outcome === undefined)).to.equal(true);
       expect(submit.called || operation.called || list.called || execute.called || confirm.called).to.equal(false);
       expect(log.called).to.equal(false);
       expect(logJson.calledOnce).to.equal(true);
@@ -212,8 +213,8 @@ describe('flow version delete --async command', () => {
     expect(preview!.calledBefore(confirm.firstCall)).to.equal(true);
     expect(confirm.calledBefore(submit)).to.equal(true);
     expect(report).to.include({ dryRun: false, confirmed: true, outcome: 'queued', jobId, status: 'Scheduled' });
-    expect(report.preview.dryRun).to.equal(true);
-    expect(report.preview.results.some((row) => row.outcome !== undefined)).to.equal(false);
+    expect(report).not.to.have.property('preview');
+    expect(report.results.some((row) => row.outcome !== undefined)).to.equal(false);
   });
 
   it('preserves normal preview and sends no job when approval is declined', async () => {
@@ -277,7 +278,7 @@ describe('flow version delete --async command', () => {
         evidence: [],
       };
     const report = await runAsync([...args, '--no-prompt', '--json']);
-    expect(report.preview.summary.blocked).to.equal(3);
+    expect(report.summary.blocked).to.equal(3);
     expect(report.queuedVersions).to.deep.equal([1, 2, 3]);
     expect(
       submit.calledOnceWithExactly(
@@ -295,6 +296,25 @@ describe('flow version delete --async command', () => {
     expect(report.dryRun).to.equal(true);
     expect(prepare.calledOnce).to.equal(true);
     expect(submit.called || operation.called || list.called || execute.called || deleteVersions.called).to.equal(false);
+  });
+
+  it('uses the same public preview fields when execution mode changes', async () => {
+    const sync = await FlowVersionDelete.run([
+      ...args.filter((argument) => argument !== '--async'),
+      '--dry-run',
+      '--json',
+    ]);
+    const async = await runAsync([...args, '--dry-run', '--json']);
+    expect({ flow: async.flow, dryRun: async.dryRun, results: async.results, summary: async.summary }).to.deep.equal({
+      flow: sync.flow,
+      dryRun: sync.dryRun,
+      results: sync.results,
+      summary: sync.summary,
+    });
+    expect(sync).not.to.have.property('preview');
+    expect(async).not.to.have.property('preview');
+    expect(prepare.calledTwice).to.equal(true);
+    expect(submit.called || execute.called || operation.called || confirm.called).to.equal(false);
   });
 
   it('supports repeated mixed ranges and bare option names through the existing normal selector', async () => {
@@ -347,7 +367,7 @@ describe('flow version delete --async command', () => {
     expect(report.notQueued).to.deep.equal([
       { versionNumber: 2, reasonCode: 'VERSION_NOT_FOUND', message: 'Version 2 does not exist.' },
     ]);
-    expect(report.preview.results[1]).to.include({ versionNumber: 2, error: 'Version 2 does not exist.' });
+    expect(report.results[1]).to.include({ versionNumber: 2, error: 'Version 2 does not exist.' });
     expect(
       submit.calledOnceWithExactly([plan.versions[0].versionId, plan.versions[2].versionId], {
         expectedOrgId: plan.orgId,
@@ -364,6 +384,13 @@ describe('flow version delete --async command', () => {
     const report = await runAsync(args);
     expect(report).to.include({ outcome: 'error', confirmed: false, jobId: null, submission: 'not_submitted' });
     expect(report.error?.code).to.equal('ASYNC_DELETE_NO_RESOLVED_VERSIONS');
+    expect(report.results.map((row) => row.error)).to.deep.equal([
+      'Version 1 does not exist.',
+      'Version 2 does not exist.',
+      'Version 3 does not exist.',
+    ]);
+    expect(report.summary).to.include({ succeeded: 0, failed: 3 });
+    expect(report).not.to.have.property('preview');
     expect(report.notQueued.map((version) => version.versionNumber)).to.deep.equal([1, 2, 3]);
     expect(report.queuedVersions).to.deep.equal([]);
     expect(submit.called || confirm.called || execute.called || list.called || operation.called).to.equal(false);
@@ -386,9 +413,9 @@ describe('flow version delete --async command', () => {
 
   it('returns acknowledged JSON with no plans, IDs or invented final deletion outcomes', async () => {
     const report = await runAsync([...args, '--no-prompt', '--json']);
-    expect(report).not.to.have.any.keys('plan', 'deletion', 'results', 'summary');
-    expect(report.preview).not.to.have.any.keys('plan', 'deletion');
-    expect(report.preview.summary).to.include({ succeeded: 0, failed: 0, unconfirmed: 0 });
+    expect(report).not.to.have.any.keys('plan', 'deletion', 'preview');
+    expect(report).to.include.all.keys('results', 'summary');
+    expect(report.summary).to.include({ succeeded: 0, failed: 0, unconfirmed: 0 });
     expect(JSON.stringify(report)).not.to.include(plan.versions[0].versionId!);
     expect(JSON.stringify(report)).not.to.include(plan.orgId);
     expect(log.called || stderrWrite.called).to.equal(false);
@@ -405,6 +432,10 @@ describe('flow version delete --async command', () => {
     expect(report).to.include({ outcome: 'error', submission: 'unconfirmed', jobId, status: null });
     expect(report.queuedVersions).to.deep.equal([]);
     expect(report.error).to.deep.equal({ code: 'JOB_OUTCOME_UNKNOWN', message: 'Acknowledgement was lost.' });
+    expect(report.results).to.have.lengthOf(3);
+    expect(report.results.every((row) => row.outcome === undefined)).to.equal(true);
+    expect(report.summary.succeeded).to.equal(0);
+    expect(report).not.to.have.property('preview');
     expect(submit.calledOnce).to.equal(true);
     expect(operation.called || list.called || execute.called || deleteVersions.called).to.equal(false);
     expect(warn.calledOnce).to.equal(true);

@@ -24,8 +24,10 @@ import { Cache, execCmd, type JsonOutput } from '@salesforce/cli-plugins-testkit
 import { Org } from '@salesforce/core';
 import { ConnectFlowVersionListClient, type ConnectFlowVersionListReport } from '@salesforce/flow-node';
 import type { FlowVersionListCommandResult } from '../../../../src/reporters/flowVersionListReport.js';
-import type { FlowVersionCommandResult } from '../../../../src/reporters/flowVersionPublicReport.js';
-import type { FlowVersionAsyncPruneReport } from '../../../../src/services/flowVersionAsyncPrune.js';
+import type {
+  FlowVersionAsyncPruneCommandResult,
+  FlowVersionCommandResult,
+} from '../../../../src/reporters/flowVersionPublicReport.js';
 import { flowVersionNutSettings, type FlowVersionNutSettings } from '../../../helpers/flowVersionNutSettings.js';
 
 const pluginRoot = fileURLToPath(new URL('../../../../', import.meta.url));
@@ -245,7 +247,7 @@ describe(`Flow version read-only live-org NUTs (${prerequisite})`, function () {
     it(`lists async prune without submitting a job ${
       previewFlags.length ? 'with explicit dry-run' : 'with unapproved JSON'
     }`, () => {
-      const envelope = execute<FlowVersionAsyncPruneReport>([
+      const envelope = execute<FlowVersionAsyncPruneCommandResult>([
         'flow',
         'version',
         'prune',
@@ -266,12 +268,15 @@ describe(`Flow version read-only live-org NUTs (${prerequisite})`, function () {
         jobId: null,
         status: null,
       });
-      expect(report.rule).to.deep.equal({ keepLatest: null, olderThanDays: 90, ageBasis: 'CREATED_DATE' });
+      expect(report.rule).to.deep.equal({ keepLatest: 5, olderThan: '90d' });
+      expect(report.serverPolicy).to.deep.equal({ keepLatest: null, olderThanDays: 90, ageBasis: 'CREATED_DATE' });
       expect(report.versions).to.equal(null);
-      expect(report.preview).to.include({ mode: 'RETENTION', dryRun: true, confirmed: false, outcome: 'previewed' });
-      expect(
-        report.preview.results.map((row) => `${row.definitionId}:${row.versionId}:${row.versionNumber}`).sort()
-      ).to.deep.equal(beforeIds);
+      expect(report).not.to.have.property('preview');
+      expect(report.summary.succeeded).to.equal(0);
+      expect(report.results.every((row) => row.outcome === undefined)).to.equal(true);
+      expect(report.results.map((row) => row.versionNumber).sort((a, b) => a - b)).to.deep.equal(
+        beforeIds.map((identity) => Number(identity.split(':')[2])).sort((a, b) => a - b)
+      );
     });
   }
 

@@ -46,7 +46,9 @@ import {
 } from '../../../services/flowVersionAsyncPrune.js';
 import { publicBlockingReason } from '../../../reporters/flowVersionReasons.js';
 import {
+  projectAsyncPruneCommandResult,
   projectPruneCommandResult,
+  type FlowVersionAsyncPruneCommandResult,
   type FlowVersionCommandResult,
 } from '../../../reporters/flowVersionPublicReport.js';
 
@@ -65,7 +67,7 @@ export type FlowVersionPruneCommandReport = {
   deletion: RetentionExecution | null;
 };
 
-export type FlowVersionPruneCommandResult = FlowVersionCommandResult | FlowVersionAsyncPruneReport;
+export type FlowVersionPruneCommandResult = FlowVersionCommandResult | FlowVersionAsyncPruneCommandResult;
 
 const text = (value: unknown): string => stripVTControlCharacters(String(value)).replace(/[\p{Cc}\p{Cf}]/gu, ' ');
 const previewRequested = (explicitDryRun: boolean, approved: boolean, canPrompt: boolean): boolean =>
@@ -387,7 +389,7 @@ export default class FlowVersionPrune extends SfCommand<FlowVersionPruneCommandR
     dryRun: boolean;
     approved: boolean;
     json: boolean;
-  }): Promise<FlowVersionAsyncPruneReport> {
+  }): Promise<FlowVersionAsyncPruneCommandResult> {
     const { connection, targetOrg, flow, keepLatest, olderThanDays, dryRun, approved, json } = input;
     const previewPlan = await new FlowVersionRetentionService(
       new ConnectFlowVersionListClient(connection),
@@ -428,7 +430,7 @@ export default class FlowVersionPrune extends SfCommand<FlowVersionPruneCommandR
       error: null,
       warnings: [],
     };
-    const finishAsync = (): FlowVersionAsyncPruneReport => {
+    const finishAsync = (): FlowVersionAsyncPruneCommandResult => {
       process.exitCode =
         report.outcome === 'queued' || report.outcome === 'previewed'
           ? 0
@@ -448,7 +450,7 @@ export default class FlowVersionPrune extends SfCommand<FlowVersionPruneCommandR
               text(report.jobId),
             ])
           );
-          return report;
+          return projectAsyncPruneCommandResult(report, preview);
         }
         this.log(
           `\n=== Asynchronous Flow version retention cleanup\nOutcome: ${report.outcome}\n${
@@ -462,7 +464,7 @@ export default class FlowVersionPrune extends SfCommand<FlowVersionPruneCommandR
         if (report.error) this.log(`${text(report.error.code)}: ${text(report.error.message)}`);
         for (const warning of report.warnings) this.warn(text(warning));
       }
-      return report;
+      return projectAsyncPruneCommandResult(report, preview);
     };
     const policyDescription = messages.getMessage('asyncPolicy', [
       text(report.flow ?? 'all Flows'),

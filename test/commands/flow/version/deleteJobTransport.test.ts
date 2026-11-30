@@ -202,9 +202,9 @@ describe('normal delete CLI through separate synchronous and asynchronous transp
       expect(report.dryRun).to.equal(true);
       expect(request.calledOnce).to.equal(true);
       expect(tooling.called).to.equal(false);
-      const preview = 'preview' in report ? report.preview : report;
-      expect(preview.results[1]).to.include({ deletable: false, reasonCode: 'HAS_INTERVIEWS', savedInterviewCount: 7 });
-      expect(preview.results[1].blockingReasons?.[0]).to.include({ code: 'INTERVIEWS', count: 7 });
+      expect(report).not.to.have.property('preview');
+      expect(report.results[1]).to.include({ deletable: false, reasonCode: 'HAS_INTERVIEWS', savedInterviewCount: 7 });
+      expect(report.results[1].blockingReasons?.[0]).to.include({ code: 'INTERVIEWS', count: 7 });
     });
   }
 

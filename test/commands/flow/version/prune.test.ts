@@ -36,7 +36,7 @@ import type { FlowVersionCommandResult } from '../../../../src/reporters/flowVer
 
 const runSyncPrune = async (args: string[]): Promise<FlowVersionCommandResult> => {
   const result = await FlowVersionPrune.run(args);
-  if (!('summary' in result)) throw new Error('Expected the synchronous prune report.');
+  if ('mode' in result) throw new Error('Expected the synchronous prune report.');
   return result;
 };
 

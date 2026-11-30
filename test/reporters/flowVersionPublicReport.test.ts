@@ -22,7 +22,15 @@ import {
 } from '../../src/commands/flow/version/delete.js';
 import type { FlowVersionPruneCommandReport } from '../../src/commands/flow/version/prune.js';
 import type { RetentionVersion } from '../../src/services/flowVersionRetention.js';
-import { projectNormalCommandResult, projectPruneCommandResult } from '../../src/reporters/flowVersionPublicReport.js';
+import type { FlowVersionAsyncDeleteReport } from '../../src/services/flowVersionAsyncDelete.js';
+import type { FlowVersionAsyncPruneReport } from '../../src/services/flowVersionAsyncPrune.js';
+import { projectPruneReport } from '../../src/reporters/flowVersionMutationReport.js';
+import {
+  projectAsyncDeleteCommandResult,
+  projectAsyncPruneCommandResult,
+  projectNormalCommandResult,
+  projectPruneCommandResult,
+} from '../../src/reporters/flowVersionPublicReport.js';
 import { publicBlockingReason } from '../../src/reporters/flowVersionReasons.js';
 
 const definitionId = '300xx000000bojNAAQ';
@@ -109,7 +117,7 @@ const prune = (versions: RetentionVersion[]): FlowVersionPruneCommandReport => (
   },
 });
 
-describe('approved synchronous Flow version report contract', () => {
+describe('Flow version public report contract', () => {
   it('previews actions without pretending an outcome or deletion was acknowledged', () => {
     const input = normal([
       target(),
@@ -232,6 +240,17 @@ describe('approved synchronous Flow version report contract', () => {
     expect(result.summary.kept).to.equal(3);
   });
 
+  for (const code of ['PREVIOUSLY_ACTIVE', 'ROLLBACK_TIME_TIE', 'ROLLBACK_TIME_UNAVAILABLE']) {
+    it(`preserves the ${code} retention explanation without inventing an alias`, () => {
+      const reasons = [{ code, message: 'Keep this rollback candidate.' }];
+      const input = prune([retentionVersion({ disposition: 'KEPT', reasons })]);
+      const output = projectPruneCommandResult(input);
+      expect(output.results[0]).to.deep.equal({ versionNumber: 1, action: 'keep', keepReasons: reasons });
+      expect(output.results[0].keepReasons).not.to.equal(reasons);
+      expect(output.summary).to.include({ kept: 1, succeeded: 0 });
+    });
+  }
+
   it('uses the actual post-delete inventory count rather than subtracting acknowledgements', () => {
     const input = prune([retentionVersion()]);
     input.dryRun = false;
@@ -263,5 +282,77 @@ describe('approved synchronous Flow version report contract', () => {
     for (const code of ['constructor', 'toString', '__proto__']) {
       expect(publicBlockingReason(code, null)).to.deep.equal({ code });
     }
+  });
+
+  it('keeps normal preview facts at the same paths after a job is queued', () => {
+    const preview = projectNormalCommandResult(normal());
+    const report: FlowVersionAsyncDeleteReport = {
+      contractVersion: '1',
+      mode: 'ASYNC_DELETE',
+      targetOrg: 'unit@example.invalid',
+      apiVersion: '69.0',
+      flow: 'Invoice',
+      dryRun: false,
+      confirmed: true,
+      outcome: 'queued',
+      jobId: '08P000000000001',
+      status: 'Scheduled',
+      submission: 'acknowledged',
+      queuedVersions: [1],
+      versions: [],
+      notQueued: [],
+      preview,
+      error: null,
+    };
+    const output = projectAsyncDeleteCommandResult(report);
+    expect(output.results).to.deep.equal(preview.results);
+    expect(output.summary).to.deep.equal(preview.summary);
+    expect(output).to.include({ dryRun: false, outcome: 'queued', jobId: report.jobId, status: 'Scheduled' });
+    expect(output.summary.succeeded).to.equal(0);
+    expect(output.results[0]).not.to.have.property('outcome');
+    expect(output).not.to.have.any.keys('preview', 'plan', 'deletion');
+    expect(preview.dryRun).to.equal(true);
+  });
+
+  it('preserves org-wide Flow identities and separates preview rules from the queued server policy', () => {
+    const preview = prune([retentionVersion()]);
+    preview.plan.scope = { flowName: null, namespace: null, all: true, allNamespaces: true };
+    preview.plan.flows.push({
+      ...preview.plan.flows[0],
+      definitionId: '300xx000000bojOAAQ',
+      apiName: 'Purchase',
+      label: 'Purchase',
+      versions: [retentionVersion()],
+    });
+    const report: FlowVersionAsyncPruneReport = {
+      contractVersion: '1',
+      mode: 'ASYNC_PRUNE',
+      targetOrg: 'unit@example.invalid',
+      apiVersion: '69.0',
+      flow: null,
+      rule: { keepLatest: null, olderThanDays: 90, ageBasis: 'CREATED_DATE' },
+      dryRun: true,
+      confirmed: false,
+      outcome: 'previewed',
+      jobId: null,
+      status: null,
+      submission: 'not_submitted',
+      preview: projectPruneReport(preview),
+      versions: null,
+      error: null,
+      warnings: [],
+    };
+    const output = projectAsyncPruneCommandResult(report, preview);
+    expect(output.flow).to.equal(null);
+    expect(output.results.map((row) => [row.flow, row.versionNumber])).to.deep.equal([
+      ['Invoice', 1],
+      ['Purchase', 1],
+    ]);
+    expect(output.rule).to.deep.equal({ keepLatest: 2, olderThan: '90d' });
+    expect(output.serverPolicy).to.deep.equal(report.rule);
+    expect(output.summary.succeeded).to.equal(0);
+    expect(output).to.include({ versionCountBefore: null, versionCountAfter: null });
+    expect(output).not.to.have.any.keys('preview', 'plan', 'deletion');
+    expect(report.rule.keepLatest).to.equal(null);
   });
 });
