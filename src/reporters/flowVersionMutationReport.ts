@@ -59,17 +59,25 @@ export type FlowVersionMutationReport = {
   flow: string | null;
   dryRun: boolean;
   confirmed: boolean;
-  outcome: 'previewed' | 'succeeded' | 'partial' | 'blocked' | 'failed' | 'unknown' | 'cancelled' | 'timed_out';
+  outcome:
+    | 'previewed'
+    | 'queued'
+    | 'in_progress'
+    | 'succeeded'
+    | 'partial'
+    | 'blocked'
+    | 'failed'
+    | 'unknown'
+    | 'cancelled'
+    | 'timed_out';
   results: VersionActionResult[];
   summary: FlowVersionMutationSummary;
   rule: { keepLatest: number; olderThan: string } | null;
   impact: FlowVersionForceDeleteImpact | null;
-  /** Acknowledged force-execution metadata, without prepared plans or continuation history. */
+  /** Acknowledged force-job metadata; queue acceptance is not a deletion outcome. */
   execution: {
-    operationId: string | null;
-    interviewIds: string[];
-    scheduledWorkIds: string[];
-    errors: FlowVersionForceDeleteResult['errors'];
+    jobId: string | null;
+    status: FlowVersionForceDeleteResult['status'];
   } | null;
   warnings: string[];
 };
@@ -184,7 +192,10 @@ const overallOutcome = (
 ): FlowVersionMutationReport['outcome'] => {
   if (sourceOutcome === 'TIMED_OUT') return 'timed_out';
   if (sourceOutcome === 'CANCELLED') return 'cancelled';
+  if (sourceOutcome === 'NOT_FOUND') return 'failed';
   if (dryRun || sourceOutcome === 'PREVIEWED') return 'previewed';
+  if (sourceOutcome === 'QUEUED') return 'queued';
+  if (sourceOutcome === 'IN_PROGRESS') return 'in_progress';
   if (sourceOutcome === 'UNKNOWN' || summary.unknown > 0) return 'unknown';
   if (summary.failed > 0 || summary.notAttempted > 0) return summary.succeeded > 0 ? 'partial' : 'failed';
   if (summary.blocked > 0) return summary.succeeded > 0 ? 'partial' : 'blocked';
@@ -222,35 +233,47 @@ export const projectNormalReport = (report: FlowVersionDeleteCommandReport): Flo
   };
 };
 
-const forceRow = (report: FlowVersionForceDeleteCommandReport): VersionActionResult => {
-  const deletion = report.deletion;
-  const firstReason = deletion?.reasons[0];
-  const row: VersionActionResult = {
+const forceTargetRow = (
+  report: FlowVersionForceDeleteCommandReport,
+  impact: FlowVersionForceDeleteImpact
+): VersionActionResult => {
+  const firstReason = impact.blockers[0];
+  return {
     flow: flowName(report.plan.flowName, report.plan.namespace),
     definitionId: report.plan.definitionId,
     versionId: report.plan.versionId,
     versionNumber: report.plan.versionNumber,
-    status: report.plan.impact.versionStatus,
+    status: report.plan.versionStatus,
     action: 'delete',
     outcome: null,
     reasonCode: firstReason?.code ?? null,
     message: firstReason?.message ?? null,
     blockingReasons: [],
-    error: copyError(deletion?.error ?? null),
+    error: copyError(report.deletion?.error ?? null),
     keepReason: [],
   };
-  if (deletion?.state === 'DELETED') row.outcome = 'succeeded';
-  else if (deletion?.state === 'UNKNOWN') row.outcome = 'unknown';
-  else if (deletion?.state === 'FAILED') {
+};
+
+const forceRow = (report: FlowVersionForceDeleteCommandReport): VersionActionResult => {
+  const deletion = report.deletion;
+  const impact = deletion?.response ?? report.plan.impact;
+  const row = forceTargetRow(report, impact);
+  if (deletion?.state === 'UNKNOWN') row.outcome = 'unknown';
+  else if (deletion?.state === 'NOT_FOUND' || (!deletion && impact.outcome === 'NOT_FOUND')) {
+    row.action = 'error';
+    row.outcome = 'failed';
+    row.reasonCode = 'NOT_FOUND';
+    row.error ??= { code: 'NOT_FOUND', message: 'The selected Flow version was not found in this org.' };
+  } else if (deletion?.state === 'FAILED') {
     row.action = 'error';
     row.outcome = 'failed';
   } else if (deletion?.state === 'BLOCKED') {
     row.action = 'blocked';
     row.outcome = 'blocked';
-    row.blockingReasons = deletion.reasons.map((reason) => ({
+    row.blockingReasons = impact.blockers.map((reason) => ({
       code: reason.code,
-      message: reason.message ?? null,
-      count: reason.count ?? null,
+      message: reason.message,
+      count: null,
     }));
     if (row.blockingReasons.length === 0 && deletion.error)
       row.blockingReasons = reasons(deletion.error.code, deletion.error.message);
@@ -279,15 +302,13 @@ export const projectForceReport = (report: FlowVersionForceDeleteCommandReport):
     results,
     summary,
     rule: null,
-    impact: structuredClone(deletion?.preview ?? report.plan.impact),
+    impact: structuredClone(deletion?.response ?? report.plan.impact),
     execution:
       deletion === null
         ? null
         : {
-            operationId: deletion.operationId,
-            interviewIds: [...deletion.interviewIds],
-            scheduledWorkIds: [...deletion.scheduledWorkIds],
-            errors: structuredClone(deletion.errors),
+            jobId: deletion.jobId,
+            status: deletion.status,
           },
     warnings: [],
   };
@@ -375,6 +396,7 @@ export const projectPruneReport = (report: FlowVersionPruneCommandReport): FlowV
 export const mutationExitCode = (report: FlowVersionMutationReport): 0 | 1 | 2 | 68 | 69 => {
   if (report.outcome === 'timed_out') return 69;
   if (report.outcome === 'cancelled') return 1;
+  if (report.mode === 'FORCE' && report.outcome === 'failed') return 1;
   if (report.dryRun || report.outcome === 'previewed') return 0;
   if (report.outcome === 'unknown' || report.summary.unknown > 0) return 1;
   const unsuccessful = report.summary.blocked + report.summary.failed + report.summary.notAttempted;

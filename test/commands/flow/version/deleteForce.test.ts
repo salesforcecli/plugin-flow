@@ -20,6 +20,7 @@ import { expect } from 'chai';
 import sinon from 'sinon';
 import { Org, type Connection, type SfError } from '@salesforce/core';
 import {
+  ConnectFlowVersionForceDeleteClient,
   FlowVersionDeleteService,
   FlowVersionForceDeleteService,
   FlowVersionError,
@@ -36,7 +37,7 @@ import {
 import { ForceDeleteConfirmationPrompt } from '../../../../src/ux/forceDeleteConfirmation.js';
 import { ConfirmationPrompt } from '../../../../src/ux/confirmation.js';
 import { ConfirmationTimeoutError } from '../../../../src/ux/confirmationTimeout.js';
-import { type FlowVersionCommandResult } from '../../../../src/reporters/flowVersionPublicReport.js';
+import { type FlowVersionForceCommandResult } from '../../../../src/reporters/flowVersionPublicReport.js';
 
 const schema = JSON.parse(
   readFileSync(new URL('../../../../schemas/flow-version-delete.json', import.meta.url), 'utf8')
@@ -51,29 +52,26 @@ const planFixture = (): FlowVersionForceDeletePlan => ({
   flowName: 'Invoice_Approval',
   namespace: null,
   versionNumber: 2,
+  versionStatus: 'Draft',
   availableVersionCount: 4,
   impact: {
-    versionId: '301xx000003Ga19AAC',
-    flowApiName: 'Invoice_Approval',
+    flowVersionId: '301xx000003Ga19AAC',
     versionNumber: 2,
-    versionStatus: 'Draft',
-    deletable: false,
-    evaluationComplete: true,
-    reasons: [{ code: 'PAUSED_INTERVIEWS', message: 'Two saved interviews.', count: 2, relatedResources: [] }],
-    interviews: [
-      {
-        id: '0Fo000000000001',
-        status: 'Paused',
-        label: 'Invoice pause',
-        createdDate: '2026-10-01T00:00:00Z',
-        ownerId: '005000000000001',
-      },
-      { id: '0Fo000000000002', status: 'Pending', label: null, createdDate: null, ownerId: null },
+    dryRun: true,
+    outcome: 'SUCCESS',
+    blockers: [],
+    interviewCount: 4,
+    interviewCountsByStatus: [
+      { status: 'VersionPaused', count: 2 },
+      { status: 'Error', count: 1 },
+      { status: 'Autosaved', count: 1 },
     ],
-    interviewsTruncated: false,
-    interviewCountLowerBound: 2,
-    coverage: 'KNOWN_BLOCKERS',
-    eligibilityIsAdvisory: true,
+    runningInterviewCount: 0,
+    orchestrationInterviewCount: 1,
+    autosavedInterviewCount: 1,
+    autosaveStatusRecordCount: 3,
+    jobId: null,
+    status: null,
   },
   executionBlockers: [],
 });
@@ -87,23 +85,18 @@ const resultFixture = (plan: FlowVersionForceDeletePlan): FlowVersionForceDelete
   flowName: plan.flowName,
   namespace: plan.namespace,
   versionNumber: plan.versionNumber,
-  state: 'DELETED',
+  state: 'QUEUED',
   source: 'BACKEND',
-  targetDeleted: true,
-  operationId: 'operation-unit-only',
-  interviewIds: ['0Fo000000000001', '0Fo000000000002'],
-  scheduledWorkIds: [],
-  reasons: [],
-  errors: [],
-  preview: null,
-  hasMore: false,
-  operations: [],
+  targetDeleted: null,
+  jobId: '08P000000000001',
+  status: 'QUEUED',
+  response: { ...plan.impact, dryRun: false, jobId: '08P000000000001', status: 'QUEUED' },
   error: null,
 });
 
-const runForce = async (args: string[]): Promise<FlowVersionCommandResult> => {
+const runForce = async (args: string[]): Promise<FlowVersionForceCommandResult> => {
   const result = await FlowVersionDelete.run(args);
-  if ('mode' in result) throw new Error('Expected a synchronous force-delete report.');
+  if ('mode' in result || !('jobId' in result)) throw new Error('Expected a force-delete report.');
   return result;
 };
 
@@ -162,12 +155,12 @@ describe('flow version delete --force command', () => {
     logJson = ux.logJson;
     logToStderr = ux.logToStderr;
     request = sandbox.stub();
-    getConnection = sandbox.stub().returns({
-      getApiVersion: () => '67.0',
+    getConnection = sandbox.stub().callsFake((apiVersion?: string) => ({
+      getApiVersion: () => apiVersion ?? '69.0',
       getAuthInfoFields: () => ({ orgId: plan.orgId }),
       tooling: { query: sandbox.stub(), queryMore: sandbox.stub() },
       request,
-    });
+    }));
     sandbox.stub(Org, 'create').resolves({ getConnection, getUsername: () => 'poc@example.com' } as unknown as Org);
     preview = sandbox.stub(FlowVersionForceDeleteService.prototype, 'preview').resolves(plan);
     execute = sandbox.stub(FlowVersionForceDeleteService.prototype, 'execute').resolves(result);
@@ -281,16 +274,16 @@ describe('flow version delete --force command', () => {
     expect(getConnection.called || preview.called || execute.called || request.called).to.equal(false);
   });
 
-  it('shows reasons and interviews before typed confirmation even when deletable is false', async () => {
+  it('shows backend counts before typed confirmation and never lets --yes bypass approval', async () => {
     const report = await runForce([...args, '--yes']);
-    expect(plan.impact.deletable).to.equal(false);
     expect(confirm.calledOnce).to.equal(true);
     expect(execute.called).to.equal(false);
-    expect(execute.called).to.equal(false);
     expect(log.firstCall.args[0])
-      .to.include('PAUSED_INTERVIEWS (2)')
-      .and.include('Invoice pause')
-      .and.include('Status: Pending');
+      .to.include('Flow interviews: 4')
+      .and.include('VersionPaused: 2')
+      .and.include('Error: 1')
+      .and.include('Autosaved: 1')
+      .and.include('Autosave status records: 3');
     expect(log.calledBefore(confirm)).to.equal(true);
     expect(
       log
@@ -307,9 +300,8 @@ describe('flow version delete --force command', () => {
     expect(validateReport(report), JSON.stringify(validateReport.errors)).to.equal(true);
   });
 
-  it('uses the backend-qualified name for typed confirmation and forwards the explicit namespace', async () => {
+  it('uses the resolved qualified name for typed confirmation and forwards the explicit namespace', async () => {
     plan.namespace = 'billing';
-    plan.impact.flowApiName = 'billing__Invoice_Approval';
     await runForce([...args, '--namespace', 'billing']);
     expect(preview.firstCall.args[0]).to.deep.equal({
       flowName: 'Invoice_Approval',
@@ -328,37 +320,74 @@ describe('flow version delete --force command', () => {
       'versions',
       '2',
       'api-version',
-      '67.0',
+      '69.0',
       '--force',
       '--dry-run',
     ]);
-    expect(getConnection.calledOnceWithExactly('67.0')).to.equal(true);
+    expect(getConnection.calledOnceWithExactly('69.0')).to.equal(true);
     expect(report.flow).to.equal('Invoice_Approval');
     expect(preview.firstCall.args[0]).to.include({ versionNumber: 2 });
+  });
+
+  it('uses the org connection default when --api-version is omitted', async () => {
+    const report = await runForce([...args, '--dry-run']);
+    expect(getConnection.calledOnceWithExactly(undefined)).to.equal(true);
+    expect(preview.calledOnce).to.equal(true);
+    expect(report.outcome).to.equal('previewed');
+    expect(log.firstCall.args[0]).to.include('API: 69.0');
+    expect(request.called || execute.called).to.equal(false);
+  });
+
+  it('rejects an explicit API override below 69 before the force-delete HTTP request', async () => {
+    preview.restore();
+    sandbox.stub(ConnectFlowVersionForceDeleteClient.prototype, 'inventory').resolves({
+      definitionId: plan.definitionId,
+      flowName: plan.flowName,
+      namespace: null,
+      versions: [
+        {
+          definitionId: plan.definitionId,
+          flowName: plan.flowName,
+          namespace: null,
+          versionId: plan.versionId,
+          versionNumber: 2,
+          status: 'Draft',
+        },
+        {
+          definitionId: plan.definitionId,
+          flowName: plan.flowName,
+          namespace: null,
+          versionId: '301xx000003Ga9DAAS',
+          versionNumber: 3,
+          status: 'Draft',
+        },
+      ],
+    });
+    const failure = await expectError([...args, '--api-version', '68.0', '--dry-run'], '69.0 or later');
+    expect((failure as SfError).code).to.equal('UNSUPPORTED_API_VERSION');
+    expect(getConnection.calledOnceWithExactly('68.0')).to.equal(true);
+    expect(request.called || execute.called || confirm.called).to.equal(false);
   });
 
   for (const code of [
     'ACTIVE_VERSION',
     'LAST_VERSION',
     'PACKAGED_VERSION',
-    'LATEST_PACKAGED_VERSION',
-    'INSUFFICIENT_ACCESS',
     'INSUFFICIENT_PERMISSION',
-    'NOT_FOUND',
-    'INVALID_VERSION_ID',
-    'EVALUATION_FAILED',
-    'UNDER_REVIEW',
-    'UNSUPPORTED_VERSION_STATUS',
-    'SUBFLOW_PARENT',
-    'REFERENCED_BY_ACTIVE_VERSION',
-    'REFERENCED_BY_INACTIVE_VERSION',
-    'REFERENCED_BY_OTHER_RESOURCE',
-    'REFERENCES_TRUNCATED',
-    'SUBFLOW_PARENTS_TRUNCATED',
+    'STATUS_NOT_DELETABLE',
+    'HIGH_SCALE_FLOW',
+    'INTERVIEW_RUNNING',
+    'ORCHESTRATION_IN_PROGRESS',
   ]) {
-    it(`shows the SDK ${code} blocker without prompting or executing`, async () => {
-      plan.impact.reasons = [{ code, message: `Backend ${code}`, count: null, relatedResources: [] }];
+    it(`shows the backend ${code} blocker without prompting or executing`, async () => {
+      plan.impact.outcome = 'BLOCKED';
+      plan.impact.blockers = [{ code, message: `Backend ${code}` }];
       plan.executionBlockers = [{ code, message: `Backend ${code}` }];
+      if (code === 'INTERVIEW_RUNNING') {
+        plan.impact.runningInterviewCount = 1;
+        plan.impact.interviewCount++;
+        plan.impact.interviewCountsByStatus.push({ status: 'Running', count: 1 });
+      }
       const report = await runForce(args);
       expect(report.results[0].outcome).to.equal('blocked');
       expect(process.exitCode).to.equal(1);
@@ -370,63 +399,113 @@ describe('flow version delete --force command', () => {
     });
   }
 
-  it('preserves incomplete evaluation and lower bounds without inventing eligibility or counts', async () => {
-    plan.impact.evaluationComplete = false;
-    plan.impact.interviewsTruncated = true;
-    plan.impact.interviewCountLowerBound = 19;
-    plan.executionBlockers = [{ code: 'EVALUATION_FAILED', message: 'Evaluation incomplete.' }];
+  it('shows every backend blocker and keeps the returned count facts unchanged', async () => {
+    plan.impact.outcome = 'BLOCKED';
+    plan.impact.blockers = [
+      { code: 'ACTIVE_VERSION', message: 'Deactivate this version first.' },
+      { code: 'INTERVIEW_RUNNING', message: 'A running interview still uses this version.' },
+    ];
+    plan.executionBlockers = plan.impact.blockers.map((blocker) => ({
+      code: blocker.code,
+      message: blocker.message ?? blocker.code,
+    }));
+    plan.impact.runningInterviewCount = 1;
+    plan.impact.interviewCount++;
+    plan.impact.interviewCountsByStatus.push({ status: 'Running', count: 1 });
+    const original = structuredClone(plan.impact);
     const report = await runForce([...args, '--dry-run']);
-    expect(execute.called).to.equal(false);
-    expect(plan.impact.interviewCountLowerBound).to.equal(19);
-    expect(log.firstCall.args[0]).to.include('Interview count lower bound: 19');
-    expect(plan.impact.evaluationComplete).to.equal(false);
+    expect(log.firstCall.args[0])
+      .to.include('ACTIVE_VERSION')
+      .and.include('INTERVIEW_RUNNING')
+      .and.include('Flow interviews: 5');
+    expect(plan.impact).to.deep.equal(original);
     expect(process.exitCode).to.equal(0);
     expect(confirm.called || execute.called).to.equal(false);
     expect(validateReport(report), JSON.stringify(validateReport.errors)).to.equal(true);
   });
 
-  it('executes only after typed approval and returns DELETED without an inferred abandoned count', async () => {
+  for (const extra of [[], ['--dry-run']]) {
+    it(`stops on NOT_FOUND without confirmation or a queue request ${extra.join(' ')}`, async () => {
+      plan.impact.outcome = 'NOT_FOUND';
+      plan.impact.versionNumber = null;
+      plan.executionBlockers = [{ code: 'NOT_FOUND', message: 'The version no longer exists.' }];
+      const report = await runForce([...args, ...extra]);
+      expect(report.outcome).to.equal('failed');
+      expect(report.results[0].error).to.include('not found');
+      expect(confirm.called || execute.called || request.called).to.equal(false);
+      expect(process.exitCode).to.equal(1);
+    });
+  }
+
+  it('submits once after typed approval and returns the queued job without claiming deletion', async () => {
     confirm.resolves(true);
     const report = await runForce(args);
     expect(execute.calledOnce).to.equal(true);
     expect(execute.firstCall.args[0]).to.equal(plan);
     const options = execute.firstCall.args[1] as NonNullable<Parameters<FlowVersionForceDeleteService['execute']>[1]>;
     expect(options.signal).to.be.instanceOf(AbortSignal);
-    expect(report.results[0].outcome).to.equal('succeeded');
+    expect(options).not.to.have.property('onProgress');
+    expect(report.outcome).to.equal('queued');
+    expect(report).to.include({ jobId: result.jobId, status: 'QUEUED' });
+    expect(report.results[0]).not.to.have.property('outcome');
+    expect(report.summary.succeeded).to.equal(0);
     expect(confirm.firstCall.args[0]).to.include({ flowApiName: 'Invoice_Approval' });
     expect(confirm.firstCall.args[0]).not.to.have.property('versionNumber');
-    expect(confirm.firstCall.args[0]).not.to.have.property('versionMessage');
-    expect(result.interviewIds).to.deep.equal(['0Fo000000000001', '0Fo000000000002']);
     expect(process.exitCode).to.equal(0);
     expect(cancel.calledOnceWithExactly(plan)).to.equal(true);
     expect(normalPlan.called || normalExecute.called || normalConfirm.called || request.called).to.equal(false);
     expect(validateReport(report), JSON.stringify(validateReport.errors)).to.equal(true);
+    expect(log.lastCall.args[0])
+      .to.include('Job ID: 08P000000000001')
+      .and.include('Submission status: QUEUED')
+      .and.include('flow version job report');
+    expect(log.lastCall.args[0]).not.to.include('Outcome: DELETED');
     expect(JSON.stringify(report)).not.to.include('abandonedInterviewCount').and.not.to.include('confirmationToken');
   });
 
-  it('displays continuation progress in the terminal without changing the exact version', async () => {
+  it('displays refreshed submission counts without changing the confirmed preview', async () => {
+    plan.impact.interviewCount = 2;
+    plan.impact.interviewCountsByStatus = [{ status: 'Paused', count: 2 }];
+    plan.impact.autosavedInterviewCount = 0;
+    result.response = {
+      ...plan.impact,
+      dryRun: false,
+      interviewCount: 3,
+      interviewCountsByStatus: [
+        { status: 'Paused', count: 2 },
+        { status: 'Error', count: 1 },
+      ],
+      jobId: result.jobId,
+      status: 'QUEUED',
+    };
+    const confirmedPreview = structuredClone(plan.impact);
     confirm.resolves(true);
-    execute.callsFake(async (_plan, options: Parameters<FlowVersionForceDeleteService['execute']>[1]) => {
-      options?.onProgress?.({
-        operationId: 'operation-unit-only',
-        versionId: plan.versionId,
-        outcome: 'IN_PROGRESS',
-        interviewIds: ['0Fo000000000001'],
-        scheduledWorkIds: [],
-        reasons: [],
-        errors: [],
-        preview: null,
-        hasMore: true,
-      });
-      return result;
-    });
+    const report = await runForce(args);
+    expect(log.firstCall.args[0]).to.include('=== Impact preview').and.include('Flow interviews: 2');
+    expect(log.lastCall.args[0])
+      .to.include('=== Impact at submission')
+      .and.include('Flow interviews: 3')
+      .and.include('Error: 1')
+      .and.include('Autosaved interviews: 0');
+    expect(plan.impact).to.deep.equal(confirmedPreview);
+    expect(report.summary.succeeded).to.equal(0);
+    expect(execute.calledOnce).to.equal(true);
+  });
+
+  it('reports an existing in-progress force-delete job without polling or submitting again', async () => {
+    confirm.resolves(true);
+    result.state = 'IN_PROGRESS';
+    result.status = 'IN_PROGRESS';
+    result.response = { ...plan.impact, dryRun: false, jobId: result.jobId, status: 'IN_PROGRESS' };
     const report = await runForce([...args, '--no-prompt']);
     expect(log.calledBefore(confirm)).to.equal(true);
-    expect(log.getCalls().some((call) => String(call.args[0]).includes('IN_PROGRESS'))).to.equal(true);
+    expect(log.lastCall.args[0]).to.include('already queued or running').and.include('08P000000000001');
     expect(confirm.firstCall.args[0]).to.include({ output: process.stdout });
     expect(logToStderr.called || logJson.called).to.equal(false);
-    expect(report.summary.succeeded).to.equal(1);
-    expect(execute.firstCall.args[0]).to.equal(plan);
+    expect(report).to.include({ outcome: 'in_progress', jobId: result.jobId, status: 'IN_PROGRESS' });
+    expect(report.summary.succeeded).to.equal(0);
+    expect(execute.calledOnce).to.equal(true);
+    expect(request.called).to.equal(false);
   });
 
   it('returns timeout 69 only for an actual typed-confirmation deadline', async () => {
@@ -439,26 +518,35 @@ describe('flow version delete --force command', () => {
     expect(log.lastCall.args[0]).to.include('timed out');
   });
 
-  for (const state of ['BLOCKED', 'FAILED', 'UNKNOWN'] as const) {
-    it(`preserves ${state}, reasons and errors without retry and exits nonzero`, async () => {
-      Object.assign(result, {
-        state,
-        targetDeleted: state === 'UNKNOWN' ? null : false,
-        reasons: [
-          { code: 'INSUFFICIENT_ACCESS', message: 'Force permission required.', count: null, relatedResources: [] },
-        ],
-        errors: [{ code: 'BACKEND_ERROR', message: 'The operation did not finish.' }, 'Additional backend detail'],
-        error: null,
-      });
+  for (const state of ['BLOCKED', 'NOT_FOUND', 'FAILED', 'UNKNOWN'] as const) {
+    it(`preserves ${state} and the returned diagnostics without retry and exits nonzero`, async () => {
+      result.state = state;
+      result.targetDeleted = state === 'UNKNOWN' ? null : false;
+      result.jobId = null;
+      result.status = null;
+      result.response =
+        state === 'BLOCKED'
+          ? {
+              ...plan.impact,
+              dryRun: false,
+              outcome: 'BLOCKED',
+              blockers: [{ code: 'INTERVIEW_RUNNING', message: 'An interview started running.' }],
+              interviewCount: 5,
+              runningInterviewCount: 1,
+              interviewCountsByStatus: [...plan.impact.interviewCountsByStatus, { status: 'Running', count: 1 }],
+            }
+          : null;
+      result.error =
+        state === 'BLOCKED' ? null : { code: state, message: 'The operation was not acknowledged as queued.' };
       confirm.resolves(true);
       const report = await runForce(args);
-      expect(report.results[0].outcome).to.equal(state === 'UNKNOWN' ? 'unconfirmed' : state.toLowerCase());
+      expect(report.results[0].outcome).to.equal(
+        state === 'UNKNOWN' ? 'unconfirmed' : state === 'BLOCKED' ? 'blocked' : 'failed'
+      );
       expect(process.exitCode).to.equal(1);
       expect(preview.calledOnce && execute.calledOnce && confirm.calledOnce).to.equal(true);
-      expect(log.lastCall.args[0])
-        .to.include('INSUFFICIENT_ACCESS')
-        .and.include('BACKEND_ERROR')
-        .and.include('Additional backend detail');
+      expect(log.lastCall.args[0]).to.include(state === 'BLOCKED' ? 'INTERVIEW_RUNNING' : state);
+      expect(report.summary.succeeded).to.equal(0);
       expect(validateReport(report), JSON.stringify(validateReport.errors)).to.equal(true);
     });
   }
@@ -519,18 +607,13 @@ describe('flow version delete --force command', () => {
     expect(confirm.called || execute.called || cancel.called).to.equal(false);
   });
 
-  it('renders every supplied reason, related resource and interview field without obsolete metrics', async () => {
-    plan.impact.reasons.push({
-      code: 'SCHEDULED_WORK_TRUNCATED',
-      message: 'More scheduled work exists.',
-      relatedResources: [{ id: 'scheduled-unit', name: 'Invoice reminder' }],
-    });
+  it('renders the actual counts and keeps autosave status records separate from interviews', async () => {
     await runForce([...args, '--dry-run']);
     const internal: FlowVersionForceDeleteCommandReport = {
       contractVersion: '1',
       mode: 'FORCE',
       targetOrg: 'poc@example.com',
-      apiVersion: '67.0',
+      apiVersion: '69.0',
       dryRun: true,
       confirmed: false,
       confirmationMethod: null,
@@ -540,40 +623,33 @@ describe('flow version delete --force command', () => {
     };
     const rendered = formatVersionForceDeleteReport(internal);
     expect(rendered)
-      .to.include('Invoice reminder')
-      .and.include('Invoice pause')
-      .and.include('2026-10-01T00:00:00Z')
-      .and.include('005000000000001');
-    expect(rendered)
-      .to.include('KNOWN_BLOCKERS')
-      .and.include('Eligibility advisory: true')
-      .and.include('Interview count lower bound: 2');
+      .to.include('Flow interviews: 4')
+      .and.include('Running interviews: 0')
+      .and.include('Orchestration interviews: 1')
+      .and.include('Autosaved interviews: 1')
+      .and.include('Autosave status records: 3')
+      .and.include('VersionPaused: 2')
+      .and.include('Error: 1');
     expect(rendered).to.include('cannot be resumed or retried').and.include('cannot be undone');
     expect(rendered)
-      .not.to.include('Work items:')
-      .and.not.to.include('Distinct users:')
-      .and.not.to.include('Orchestrations in progress:');
+      .not.to.include('Flow interviews: 7')
+      .and.not.to.include('Eligibility advisory')
+      .and.not.to.include('Interview count lower bound')
+      .and.not.to.include('Reported interview IDs');
   });
 
   it('sanitizes terminal controls without altering structured server values', async () => {
-    plan.impact.reasons[0].message = 'A server message\u001b[31m\n';
-    plan.impact.interviews[0].label = 'Interview\u001b[31m\n';
+    plan.impact.blockers = [{ code: 'INTERVIEW_RUNNING', message: 'A server message\u001b[31m\n' }];
+    plan.executionBlockers = plan.impact.blockers.map((blocker) => ({
+      code: blocker.code,
+      message: blocker.message ?? blocker.code,
+    }));
+    plan.impact.interviewCountsByStatus[0].status = 'VersionPaused\u001b[31m\n';
+    const before = structuredClone(plan.impact);
     await runForce([...args, '--dry-run']);
-    const internal: FlowVersionForceDeleteCommandReport = {
-      contractVersion: '1',
-      mode: 'FORCE',
-      targetOrg: 'poc@example.com',
-      apiVersion: '67.0',
-      dryRun: true,
-      confirmed: false,
-      confirmationMethod: null,
-      outcome: 'PREVIEWED',
-      plan,
-      deletion: null,
-    };
-    const rendered = formatVersionForceDeleteReport(internal);
+    const rendered = log.firstCall.args[0] as string;
     expect(rendered).not.to.include('\u001b');
-    expect(plan.impact.interviews[0].label).to.equal('Interview\u001b[31m\n');
+    expect(plan.impact).to.deep.equal(before);
   });
 
   it('rejects unexpected report fields and fake success through its JSON schema', async () => {

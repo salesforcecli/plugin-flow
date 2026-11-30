@@ -6,6 +6,8 @@ Preview or execute retention cleanup for one Flow or all Flows in an org.
 
 Delete old inactive versions of one Flow. The command keeps the Active version, the latest N by version number (default 5), and versions last modified within the --older-than period (default 90d). Versions exactly at the age cutoff are kept. Missing Last Modified Date never makes a version a cleanup candidate. This command never force-deletes.
 
+The API version is selected automatically from your Salesforce CLI configuration or the org's latest supported version. Use --api-version only when you need to override that selection.
+
 The command reads the complete unfiltered Core list before applying retention. Only old, unprotected versions that the list marks deletable are sent to the existing deletion-assessment endpoint. Versions already blocked by the list, and versions whose eligibility could not be read, remain visible and are not promoted by a later passing assessment. Each version is handled independently. A blocked version remains in the org and does not prevent eligible versions from being deleted.
 
 By default, an interactive invocation shows the preview and asks for confirmation. Deleted versions cannot be restored. To skip the confirmation, use --no-prompt (or -p). With --json, or without interactive input and output terminals, the command shows only the preview unless --no-prompt is supplied. An explicit --dry-run always prevents deletion, even with approval flags. Confirmation defaults to no and allows 60 seconds.
@@ -18,7 +20,7 @@ With --async, show the existing CLI prune preview before requesting confirmation
 
 Async --dry-run, or JSON/nonterminal use without --no-prompt, stops at the existing CLI prune preview, with no queue prompt or job POST. This is not an assessment of the server job's exact future candidates. After Core acknowledges the submission, async execution prints the job ID and returns successfully without polling or listing remaining versions. A successful submission means the job was queued, not that deletion completed. The server job continues after the CLI exits. A failed or interrupted submission never automatically resubmits the job. With --json, async report contract 1 returns outcome queued, the CLI preview, job identity, submission state and server policy in the standard JSON envelope. No per-version deletion acknowledgements are inferred; versions remains null.
 
-To check the saved job ID later without polling or submitting another job, use flow version job report --target-org <org> --api-version 67.0 --job-id <id>. Add --json for automation.
+To check the saved job ID later without polling or submitting another job, use flow version job report --target-org <org> --job-id <id>. Add --json for automation. If you overrode the API version when submitting, use the same override when reporting.
 
 # examples
 

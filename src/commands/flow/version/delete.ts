@@ -38,6 +38,7 @@ import {
   projectForceCommandResult,
   type FlowVersionCommandResult,
   type FlowVersionAsyncDeleteCommandResult,
+  type FlowVersionForceCommandResult,
 } from '../../../reporters/flowVersionPublicReport.js';
 import { publicBlockingReason } from '../../../reporters/flowVersionReasons.js';
 import {
@@ -65,7 +66,10 @@ export type FlowVersionDeleteCommandReport = {
   deletion: FlowVersionDeleteExecutionReport | null;
 };
 
-export type FlowVersionDeleteCommandResult = FlowVersionCommandResult | FlowVersionAsyncDeleteCommandResult;
+export type FlowVersionDeleteCommandResult =
+  | FlowVersionCommandResult
+  | FlowVersionAsyncDeleteCommandResult
+  | FlowVersionForceCommandResult;
 
 type ArgumentFlag = {
   type: 'option' | 'boolean';

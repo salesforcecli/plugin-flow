@@ -329,8 +329,8 @@ FLAGS
                              --force.
       --dry-run              Preview normal deletion from the list, or force-deletion impact, without queuing or
                              deleting anything.
-      --force                Force-delete one version using an interactive impact preview and typed Flow API name
-                             confirmation.
+      --force                Queue force deletion of one version after an interactive impact preview and typed Flow API
+                             name confirmation.
       --namespace=<value>    Namespace of the Flow; omit for an unmanaged Flow.
       --versions=<value>...  (required) Version number or inclusive range; repeat the flag for multiple values.
                              Comma-separated values are also supported. With --force, specify exactly one number.
@@ -343,7 +343,9 @@ DESCRIPTION
   Delete selected Flow versions normally, or force-delete one version with interactive confirmation.
 
   Select versions of one Flow by API name. Use --namespace separately for a namespaced Flow. Asynchronous normal
-  deletion requires API 69.0 or later. Synchronous and force deletion use their respective API requirements.
+  deletion and force deletion require API 69.0 or later. The API-version flag is optional: the CLI uses the configured
+  version or discovers the latest version supported by the org. Use --api-version only when an explicit override is
+  needed; the command does not silently replace an older configured version.
 
   Repeat --versions to select multiple numbers or inclusive ranges, for example --versions 1 --versions 3-5.
   Comma-separated values remain supported, including when mixed with repeated flags. The selection is limited to 200
@@ -395,20 +397,29 @@ DESCRIPTION
 
   --force accepts exactly one positive version number. Commas, ranges and repeated --versions flags are rejected before
   any API call. Force deletion requires interactive input and output, including --dry-run, and cannot be used with
-  --json. It shows the impact from Core before execution. Saved-interview and scheduled-work reasons describe the impact
-  that force deletion can remove; Active, packaging, access, reference, incomplete evaluation and unsupported-status
-  restrictions still block execution. Running or unsupported interview statuses also block execution.
+  --json. Core returns the impact counts and every blocker. The preview shows interviews by status, running interviews,
+  orchestration interviews and autosaved interviews. Autosave status records are displayed separately from flow
+  interviews.
 
-  Force deletion also preserves the last remaining version of a Flow.
+  Force deletion preserves the last remaining version of a Flow. Active versions, unsupported statuses, packaged
+  versions, high-scale flows, running interviews and in-progress orchestrations can block it. Paused, failed and
+  finished interviews are impact counts rather than blockers. Both preview and execution require Delete Flows and Force
+  Delete Flow Versions; the CLI does not grant permissions.
 
   Force execution always requires typing the exact Flow API name. --no-prompt, --yes and -y cannot bypass the prompt.
   The prompt has a two-minute deadline. A mismatch or cancellation exits 1; expiration exits 69. Both cases send no
-  force-delete execution request. --dry-run only displays the impact.
+  force-delete execution request. --dry-run displays the checks and counts without submitting a job.
 
-  Force deletion abandons affected saved interviews and deletes the selected version. The saved data cannot be resumed
-  or retried. Delete requires the ForceDeleteFlowVersions user permission; the CLI does not grant it. Acknowledged
-  IN_PROGRESS responses continue the same exact version. Blocked, failed, unknown or HTTP-error responses stop further
-  calls. Reconcile an interrupted or unconfirmed deletion before another attempt.
+  After confirmation, the command sends one force-delete request. SUCCESS with QUEUED acknowledges a new job;
+  IN_PROGRESS returns the job already queued or running for that version. Neither means the version has been deleted.
+  The command prints the job ID and returns without polling. Use 'sf flow version job report' with the same target org
+  and API version to check the job status. Force deletion always runs as a server job and does not use the normal
+  --async option. BLOCKED returns the blockers and queues nothing. NOT_FOUND means the version is no longer in the
+  selected org. No request is automatically retried.
+
+  The job removes the affected flow interviews, their scheduled resumes and the version's autosave status records, then
+  deletes the version. Their saved data cannot be resumed or retried. Reconcile an interrupted or unconfirmed submission
+  before another attempt.
 
 EXAMPLES
   Assess a mixed selection without deleting anything:
@@ -421,11 +432,11 @@ EXAMPLES
 
   Queue normal deletion and check the job later:
 
-    $ sf flow version delete --target-org my-org --api-version 69.0 --flow MyFlow --versions 1,3-5 --async
+    $ sf flow version delete --target-org my-org --flow MyFlow --versions 1,3-5 --async
 
   Preview an asynchronous selection without submitting a job:
 
-    $ sf flow version delete --target-org my-org --api-version 69.0 --flow MyFlow --versions 1,3-5 --async --dry-run
+    $ sf flow version delete --target-org my-org --flow MyFlow --versions 1,3-5 --async --dry-run
 
   Use equivalent bare name/value pairs:
 
@@ -439,7 +450,7 @@ EXAMPLES
 
     $ sf flow version delete --target-org my-org --flow MyFlow --versions 2 --force --dry-run
 
-  Review force-deletion impact and type the Flow API name to confirm:
+  Review force-deletion impact and type the Flow API name to queue the job:
 
     $ sf flow version delete --target-org my-org --flow MyFlow --versions 2 --force
 ```
@@ -467,9 +478,11 @@ GLOBAL FLAGS
 DESCRIPTION
   Report the status of an existing Flow version job.
 
-  Use the job ID printed when an async Flow version job is queued. Read /xds/operation/{jobId} using the authenticated
-  org and API version. Use API 69.0 for current Flow version jobs. This command reads job status only; it does not poll,
-  submit, cancel or resume jobs, or delete versions.
+  Use the job ID printed when a Flow version job is queued. Read /xds/operation/{jobId} using the authenticated org and
+  API version. The API version is selected automatically from your Salesforce CLI configuration or the org's latest
+  supported version. Use --api-version only when you need an override, and keep any override consistent with the command
+  that submitted the job. This command reads job status only; it does not poll, submit, cancel or resume jobs, or delete
+  versions.
 
   Display the job ID, status, target org and API version. Status is Scheduled, Running, Complete or Error. Run this
   command again later for a new snapshot. Closing the CLI does not cancel the server job.
@@ -487,11 +500,11 @@ DESCRIPTION
 EXAMPLES
   Check a job using the ID returned by async prune:
 
-    $ sf flow version job report --target-org my-org --api-version 69.0 --job-id 08P000000000001
+    $ sf flow version job report --target-org my-org --job-id 08P000000000001
 
   Return the current job status as JSON:
 
-    $ sf flow version job report --target-org my-org --api-version 69.0 --job-id 08P000000000001 --json
+    $ sf flow version job report --target-org my-org --job-id 08P000000000001 --json
 ```
 
 _See code: [src/commands/flow/version/job/report.ts](https://github.com/salesforcecli/plugin-flow/blob/v2.0.2/src/commands/flow/version/job/report.ts)_
@@ -521,6 +534,9 @@ DESCRIPTION
   List Flow versions and show whether each can be deleted.
 
   List flow versions.
+
+  The API version is selected automatically from your Salesforce CLI configuration or the org's latest supported
+  version. Use --api-version only when you need to override that selection.
 
   By default, show a summary of every Flow in the org, ordered by version count. Each summary row contains the Flow API
   name, version count, and deletable count. Use --flow to list versions of one Flow, with the latest version first.
@@ -603,6 +619,9 @@ DESCRIPTION
   cutoff are kept. Missing Last Modified Date never makes a version a cleanup candidate. This command never
   force-deletes.
 
+  The API version is selected automatically from your Salesforce CLI configuration or the org's latest supported
+  version. Use --api-version only when you need to override that selection.
+
   The command reads the complete unfiltered Core list before applying retention. Only old, unprotected versions that the
   list marks deletable are sent to the existing deletion-assessment endpoint. Versions already blocked by the list, and
   versions whose eligibility could not be read, remain visible and are not promoted by a later passing assessment. Each
@@ -642,7 +661,8 @@ DESCRIPTION
   envelope. No per-version deletion acknowledgements are inferred; versions remains null.
 
   To check the saved job ID later without polling or submitting another job, use flow version job report --target-org
-  <org> --api-version 67.0 --job-id <id>. Add --json for automation.
+  <org> --job-id <id>. Add --json for automation. If you overrode the API version when submitting, use the same override
+  when reporting.
 
 EXAMPLES
   Preview one Flow using the default keep count and age:

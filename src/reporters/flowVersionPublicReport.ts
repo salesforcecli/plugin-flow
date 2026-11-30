@@ -65,6 +65,12 @@ export type FlowVersionCommandResult = {
 export type FlowVersionAsyncDeleteCommandResult = FlowVersionCommandResult &
   Omit<FlowVersionAsyncDeleteReport, 'preview'>;
 
+export type FlowVersionForceCommandResult = FlowVersionCommandResult & {
+  outcome: FlowVersionMutationReport['outcome'];
+  jobId: string | null;
+  status: 'QUEUED' | 'IN_PROGRESS' | null;
+};
+
 export type FlowVersionAsyncPruneCommandResult = FlowVersionCommandResult &
   Omit<FlowVersionAsyncPruneReport, 'preview' | 'rule'> & {
     rule: NonNullable<FlowVersionCommandResult['rule']>;
@@ -158,8 +164,19 @@ export const projectNormalCommandResult = (report: FlowVersionDeleteCommandRepor
   return result;
 };
 
-export const projectForceCommandResult = (report: FlowVersionForceDeleteCommandReport): FlowVersionCommandResult =>
-  project(projectForceReport(report), false);
+export const projectForceCommandResult = (
+  report: FlowVersionForceDeleteCommandReport
+): FlowVersionForceCommandResult => {
+  const legacy = projectForceReport(report);
+  const queued = legacy.outcome === 'queued' || legacy.outcome === 'in_progress';
+  return {
+    ...project(queued ? { ...legacy, dryRun: true } : legacy, false),
+    dryRun: report.dryRun,
+    outcome: legacy.outcome,
+    jobId: report.deletion?.jobId ?? null,
+    status: report.deletion?.status ?? null,
+  };
+};
 
 export const projectPruneCommandResult = (report: FlowVersionPruneCommandReport): FlowVersionCommandResult => {
   const result = project(projectPruneReport(report), true);

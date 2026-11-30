@@ -9,6 +9,9 @@
         },
         {
           "$ref": "#/definitions/FlowVersionAsyncDeleteCommandResult"
+        },
+        {
+          "$ref": "#/definitions/FlowVersionForceCommandResult"
         }
       ]
     },
@@ -342,6 +345,88 @@
       },
       "required": ["versionId", "outcome", "reason"],
       "additionalProperties": false
+    },
+    "FlowVersionForceCommandResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "previewed",
+            "queued",
+            "in_progress",
+            "succeeded",
+            "partial",
+            "blocked",
+            "failed",
+            "unknown",
+            "cancelled",
+            "timed_out"
+          ]
+        },
+        "jobId": {
+          "type": ["string", "null"]
+        },
+        "status": {
+          "type": ["string", "null"],
+          "enum": ["QUEUED", "IN_PROGRESS", null]
+        },
+        "flow": {
+          "type": ["string", "null"]
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FlowVersionCommandRow"
+          }
+        },
+        "summary": {
+          "type": "object",
+          "properties": {
+            "succeeded": {
+              "type": "number"
+            },
+            "blocked": {
+              "type": "number"
+            },
+            "failed": {
+              "type": "number"
+            },
+            "unconfirmed": {
+              "type": "number"
+            },
+            "kept": {
+              "type": "number"
+            }
+          },
+          "required": ["succeeded", "blocked", "failed", "unconfirmed"],
+          "additionalProperties": false
+        },
+        "rule": {
+          "type": "object",
+          "properties": {
+            "keepLatest": {
+              "type": "number"
+            },
+            "olderThan": {
+              "type": "string"
+            }
+          },
+          "required": ["keepLatest", "olderThan"],
+          "additionalProperties": false
+        },
+        "versionCountBefore": {
+          "type": ["number", "null"]
+        },
+        "versionCountAfter": {
+          "type": ["number", "null"]
+        }
+      },
+      "required": ["dryRun", "flow", "jobId", "outcome", "results", "status", "summary"]
     }
   }
 }

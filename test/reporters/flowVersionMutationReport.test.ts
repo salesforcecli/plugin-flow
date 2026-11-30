@@ -33,6 +33,7 @@ import {
   projectNormalReport,
   projectPruneReport,
 } from '../../src/reporters/flowVersionMutationReport.js';
+import { projectForceCommandResult } from '../../src/reporters/flowVersionPublicReport.js';
 
 const definitionA = '300xx000000bojNAAQ';
 const definitionB = '300xx000000bpU9AAI';
@@ -113,31 +114,33 @@ const forcePlan = (): FlowVersionForceDeletePlan => ({
   flowName: 'Invoice',
   namespace: null,
   versionNumber: 1,
+  versionStatus: 'Draft',
   availableVersionCount: 3,
   executionBlockers: [],
   impact: {
-    versionId: versionA,
-    flowApiName: 'Invoice',
+    flowVersionId: versionA,
     versionNumber: 1,
-    versionStatus: 'Draft',
-    deletable: false,
-    evaluationComplete: true,
-    reasons: [{ code: 'PAUSED_INTERVIEWS', message: 'Two saved interviews.', count: 2 }],
-    interviews: [
-      { id: '0Fo000000000001', status: 'Paused', label: 'Saved', createdDate: null, ownerId: null },
-      { id: '0Fo000000000002', status: 'Error', label: null, createdDate: null, ownerId: null },
+    dryRun: true,
+    outcome: 'SUCCESS',
+    blockers: [],
+    interviewCount: 2,
+    interviewCountsByStatus: [
+      { status: 'Paused', count: 1 },
+      { status: 'Error', count: 1 },
     ],
-    interviewsTruncated: false,
-    interviewCountLowerBound: 2,
-    coverage: 'KNOWN_BLOCKERS',
-    eligibilityIsAdvisory: true,
+    runningInterviewCount: 0,
+    orchestrationInterviewCount: 0,
+    autosavedInterviewCount: 0,
+    autosaveStatusRecordCount: 0,
+    jobId: null,
+    status: null,
   },
 });
 const force = (overrides: Partial<FlowVersionForceDeleteCommandReport> = {}): FlowVersionForceDeleteCommandReport => ({
   contractVersion: '1',
   mode: 'FORCE',
   targetOrg: 'unit@example.com',
-  apiVersion: '67.0',
+  apiVersion: '69.0',
   dryRun: true,
   confirmed: false,
   confirmationMethod: null,
@@ -155,17 +158,12 @@ const forceResult = (overrides: Partial<FlowVersionForceDeleteResult> = {}): Flo
   flowName: 'Invoice',
   namespace: null,
   versionNumber: 1,
-  state: 'DELETED',
+  state: 'QUEUED',
   source: 'BACKEND',
-  targetDeleted: true,
-  operationId: 'operation-unit',
-  interviewIds: ['0Fo000000000001'],
-  scheduledWorkIds: ['work-unit'],
-  reasons: [],
-  errors: [],
-  preview: null,
-  hasMore: false,
-  operations: [],
+  targetDeleted: null,
+  jobId: '08P000000000001',
+  status: 'QUEUED',
+  response: { ...forcePlan().impact, dryRun: false, jobId: '08P000000000001', status: 'QUEUED' },
   error: null,
   ...overrides,
 });
@@ -419,19 +417,25 @@ describe('Flow version customer-facing mutation reports', () => {
 
   it('keeps saved-interview force impact separate from force execution blockers', () => {
     const output = projectForceReport(force());
-    expect(output.impact!.reasons[0]).to.include({ code: 'PAUSED_INTERVIEWS', count: 2 });
+    expect(output.impact!.interviewCount).to.equal(2);
+    expect(output.impact!.interviewCountsByStatus).to.deep.equal([
+      { status: 'Paused', count: 1 },
+      { status: 'Error', count: 1 },
+    ]);
     expect(output.results[0]).to.include({ action: 'delete', outcome: null });
     expect(output.results[0].blockingReasons).to.deep.equal([]);
     expect(output.summary).to.include({ wouldDelete: 1, blocked: 0, succeeded: 0 });
     expect(mutationExitCode(output)).to.equal(0);
   });
 
-  it('reports force preview blockers with unavailable counts as null', () => {
+  it('reports every backend force blocker without inventing blocker counts', () => {
     const report = force();
-    report.plan.executionBlockers = [{ code: 'EVALUATION_INCOMPLETE', message: 'Assessment did not finish.' }];
+    report.plan.executionBlockers = [{ code: 'INTERVIEW_RUNNING', message: 'An interview is running.' }];
+    report.plan.impact.outcome = 'BLOCKED';
+    report.plan.impact.blockers = [...report.plan.executionBlockers];
     const output = projectForceReport(report);
     expect(output.results[0].blockingReasons).to.deep.equal([
-      { code: 'EVALUATION_INCOMPLETE', message: 'Assessment did not finish.', count: null },
+      { code: 'INTERVIEW_RUNNING', message: 'An interview is running.', count: null },
     ]);
     expect(output.results[0].outcome).to.equal(null);
     expect(output.summary).to.include({ blocked: 1, wouldDelete: 0, succeeded: 0 });
@@ -441,49 +445,68 @@ describe('Flow version customer-facing mutation reports', () => {
     expect(mutationExitCode(projectForceReport(report))).to.equal(1);
   });
 
-  it('retains actual force execution metadata and errors without exposing continuation history', () => {
+  it('retains a fresh execution-time blocker without inventing a queued job', () => {
     const deletion = forceResult({
       state: 'BLOCKED',
       targetDeleted: false,
-      reasons: [{ code: 'INSUFFICIENT_ACCESS', message: 'Permission is required.', count: 1 }],
-      errors: [{ code: 'INSUFFICIENT_ACCESS', message: 'Permission is required.', detail: { retryable: false } }],
-      operations: [
-        {
-          operationId: 'unit',
-          versionId: versionA,
-          outcome: 'IN_PROGRESS',
-          interviewIds: [],
-          scheduledWorkIds: [],
-          reasons: [],
-          errors: [],
-          preview: null,
-          hasMore: true,
-        },
-      ],
+      jobId: null,
+      status: null,
+      response: {
+        ...forcePlan().impact,
+        dryRun: false,
+        outcome: 'BLOCKED',
+        blockers: [{ code: 'INTERVIEW_RUNNING', message: 'An interview started running.' }],
+      },
     });
     const output = projectForceReport(force({ dryRun: false, confirmed: true, outcome: 'BLOCKED', deletion }));
     expect(output.execution).to.deep.equal({
-      operationId: 'operation-unit',
-      interviewIds: ['0Fo000000000001'],
-      scheduledWorkIds: ['work-unit'],
-      errors: deletion.errors,
+      jobId: null,
+      status: null,
     });
     expect(output.results[0].blockingReasons).to.deep.equal([
-      { code: 'INSUFFICIENT_ACCESS', message: 'Permission is required.', count: 1 },
+      { code: 'INTERVIEW_RUNNING', message: 'An interview started running.', count: null },
     ]);
     expect(output.results[0].outcome).to.equal('blocked');
     expect(output.execution).not.to.have.property('operations');
     expect(output.execution).not.to.have.property('hasMore');
-    output.execution!.interviewIds.push('output-only');
-    output.execution!.errors.push('output-only');
-    expect(deletion.interviewIds).to.have.length(1);
-    expect(deletion.errors).to.have.length(1);
+    output.impact!.blockers[0].message = 'Changed output only.';
+    expect(deletion.response!.blockers[0].message).to.equal('An interview started running.');
   });
 
-  it('keeps actual force success, failure and uncertainty distinct', () => {
+  for (const state of ['QUEUED', 'IN_PROGRESS'] as const) {
+    it(`reports ${state} force jobs without successful deletion outcomes`, () => {
+      const deletion = forceResult({ state, status: state });
+      deletion.response!.status = state;
+      const report = force({ dryRun: false, confirmed: true, outcome: state, deletion });
+      const output = projectForceReport(report);
+      expect(output.results[0].outcome).to.equal(null);
+      expect(output.summary.succeeded).to.equal(0);
+      expect(output.outcome).to.equal(state === 'QUEUED' ? 'queued' : 'in_progress');
+      expect(output.execution).to.deep.equal({ jobId: deletion.jobId, status: state });
+      expect(mutationExitCode(output)).to.equal(0);
+      const publicOutput = projectForceCommandResult(report);
+      expect(publicOutput).to.include({ jobId: deletion.jobId, status: state, dryRun: false, outcome: output.outcome });
+      expect(publicOutput.summary.succeeded).to.equal(0);
+      expect(publicOutput.results).to.deep.equal([{ versionNumber: 1, action: 'delete' }]);
+    });
+  }
+
+  it('fails a force preview when Core reports that the exact version no longer exists', () => {
+    const report = force({ outcome: 'NOT_FOUND' });
+    report.plan.impact.outcome = 'NOT_FOUND';
+    report.plan.impact.versionNumber = null;
+    const output = projectForceReport(report);
+    expect(output.outcome).to.equal('failed');
+    expect(output.results[0]).to.include({ action: 'error', outcome: 'failed', reasonCode: 'NOT_FOUND' });
+    expect(output.summary).to.include({ failed: 1, succeeded: 0 });
+    expect(mutationExitCode(output)).to.equal(1);
+    expect(projectForceCommandResult(report)).to.include({ outcome: 'failed', dryRun: true, jobId: null });
+  });
+
+  it('keeps force failure, not-found and uncertainty distinct from queue acceptance', () => {
     for (const [state, expected, exit] of [
-      ['DELETED', 'succeeded', 0],
       ['FAILED', 'failed', 1],
+      ['NOT_FOUND', 'failed', 1],
       ['UNKNOWN', 'unknown', 1],
     ] as const) {
       const output = projectForceReport(
@@ -491,7 +514,7 @@ describe('Flow version customer-facing mutation reports', () => {
           dryRun: false,
           confirmed: true,
           outcome: state,
-          deletion: forceResult({ state, targetDeleted: state === 'DELETED' ? true : null }),
+          deletion: forceResult({ state, targetDeleted: null, jobId: null, status: null, response: null }),
         })
       );
       expect(output.results[0].outcome).to.equal(expected);

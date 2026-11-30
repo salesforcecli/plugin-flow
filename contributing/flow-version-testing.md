@@ -12,7 +12,7 @@ FLOW_VERSION_NUT_API_VERSION=69.0 \
 corepack yarn test:nuts:flow-versions
 ```
 
-The org must already be authenticated. The Flow name is its qualified API identifier; every selected version must exist. Versions are comma-separated positive numbers for this fixture configuration. The production command independently supports repeated flags and inclusive ranges. API version defaults to 69.0 when omitted. Alias/username, Flow, API and version values are bounded and validated before invoking the testkit shell command. Option-like values and shell metacharacters are rejected.
+The org must already be authenticated. The Flow name is its qualified API identifier; every selected version must exist. Versions are comma-separated positive numbers for this fixture configuration. The production command independently supports repeated flags and inclusive ranges. The live-test fixture's API version defaults to 69.0 when its environment setting is omitted; production commands use the standard Salesforce CLI configuration or org discovery when --api-version is omitted. Alias/username, Flow, API and version values are bounded and validated before invoking the testkit shell command. Option-like values and shell metacharacters are rejected.
 
 With no fixture variables, Mocha reports the live tests as pending. A partial or invalid configuration fails before launching a child command. A skipped suite is not evidence of a successful integration. The dedicated script excludes the unrelated legacy scratch-org test suite.
 

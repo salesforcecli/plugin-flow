@@ -28,38 +28,21 @@ const privateDetail = 'unit-only-private-response-details';
 const versionId = '301000000000001AAA';
 const definitionId = '300000000000001AAA';
 const operation = {
-  operationId: 'operation-unit-only',
-  versionId,
-  outcome: 'DELETED',
-  interviewIds: [],
-  scheduledWorkIds: [],
-  reasons: [],
-  errors: [],
-  preview: null,
-  hasMore: false,
-};
-const preview = {
-  versionId,
-  flowApiName: 'Unit_Flow',
+  flowVersionId: versionId,
   versionNumber: 1,
-  versionStatus: 'Draft',
-  deletable: false,
-  evaluationComplete: true,
-  reasons: [{ code: 'PAUSED_INTERVIEWS', message: 'Saved interview.', count: 1, relatedResources: [] }],
-  interviews: [
-    {
-      id: '0Fo000000000001',
-      status: 'Paused',
-      label: 'Unit pause',
-      createdDate: '2026-10-01T00:00:00Z',
-      ownerId: '005000000000001',
-    },
-  ],
-  interviewsTruncated: false,
-  interviewCountLowerBound: 1,
-  coverage: 'KNOWN_BLOCKERS',
-  eligibilityIsAdvisory: true,
+  dryRun: false,
+  outcome: 'SUCCESS',
+  blockers: [],
+  interviewCount: 1,
+  interviewCountsByStatus: [{ status: 'Paused', count: 1 }],
+  runningInterviewCount: 0,
+  orchestrationInterviewCount: 0,
+  autosavedInterviewCount: 0,
+  autosaveStatusRecordCount: 0,
+  jobId: '08P000000000001',
+  status: 'QUEUED',
 };
+const preview = { ...operation, dryRun: true, jobId: null, status: null };
 const orgId = '00D000000000001EAA';
 type Reply = { statusCode: number; body: string } | Error | undefined;
 type NativeRequest = { method: string; url: string; body?: string; headers?: Record<string, string> };
@@ -71,7 +54,8 @@ describe('C6 force deletion through the installed authenticated Connection', () 
   afterEach(() => sandbox.restore());
 
   const setup = async (
-    replies: Reply[]
+    replies: Reply[],
+    apiVersion = '69.0'
   ): Promise<{
     connection: Connection;
     adapter: ConnectFlowVersionForceDeleteClient;
@@ -88,7 +72,7 @@ describe('C6 force deletion through the installed authenticated Connection', () 
       connectionOptions: {
         instanceUrl: 'https://flow-c6-unit-test.invalid',
         accessToken: 'unit-only-not-a-credential',
-        version: '67.0',
+        version: apiVersion,
       },
     });
     await connection.init();
@@ -133,7 +117,7 @@ describe('C6 force deletion through the installed authenticated Connection', () 
     return failure as FlowVersionForceDeleteRequestError;
   };
 
-  it('uses native HTTP 201 and exact version-id-only wire body without logging or mutating shared state', async () => {
+  it('uses native HTTP 201 and the exact queue request body without logging or mutating shared state', async () => {
     const f = await setup([{ statusCode: 201, body: JSON.stringify(operation) }]);
     const result = await f.adapter.executeVersion({ versionId });
     expect(result).to.deep.equal(operation);
@@ -141,9 +125,9 @@ describe('C6 force deletion through the installed authenticated Connection', () 
     const native = f.request.firstCall.args[0] as NativeRequest;
     expect(native.method).to.equal('POST');
     expect(native.url).to.equal(
-      'https://flow-c6-unit-test.invalid/services/data/v67.0/connect/interaction/flow-versions/force-delete'
+      'https://flow-c6-unit-test.invalid/services/data/v69.0/connect/interaction/flow-versions/force-delete'
     );
-    expect(JSON.parse(native.body ?? '') as object).to.deep.equal({ contractVersion: '1', versionId });
+    expect(JSON.parse(native.body ?? '') as object).to.deep.equal({ flowVersionId: versionId, dryRun: false });
     expect(native.headers?.Authorization).to.equal('Bearer unit-only-not-a-credential');
     expect(native.headers?.['user-agent']).to.include('sfdx toolbelt');
     expect(native.headers?.['content-type']).to.equal('application/json');
@@ -158,15 +142,15 @@ describe('C6 force deletion through the installed authenticated Connection', () 
     expect((f.connection as unknown as { _logLevel: string })._logLevel).to.equal('DEBUG');
   });
 
-  it('keeps preview interview records out of raw SDK logging too', async () => {
+  it('uses the same endpoint with dryRun true and keeps preview counts out of raw SDK logging', async () => {
     const f = await setup([{ statusCode: 201, body: JSON.stringify(preview) }]);
     const response = await f.adapter.previewVersion({ versionId });
     expect(response).to.deep.equal(preview);
     expect(f.debug.called).to.equal(false);
     const body = JSON.parse((f.request.firstCall.args[0] as NativeRequest).body ?? '') as object;
     expect(body).to.deep.equal({
-      contractVersion: '1',
-      versionId,
+      flowVersionId: versionId,
+      dryRun: true,
     });
   });
 
@@ -303,71 +287,114 @@ describe('C6 force deletion through the installed authenticated Connection', () 
     return { service: new FlowVersionForceDeleteService(f.adapter), request: f.request };
   };
 
-  it('continues only the same exact force version while Core reports IN_PROGRESS, then stops at DELETED', async () => {
-    const first = {
-      ...operation,
-      outcome: 'IN_PROGRESS',
-      hasMore: true,
-      interviewIds: ['0Fo000000000001'],
-      reasons: [{ code: 'STORED_INTERVIEWS', count: 1, relatedResources: [] }],
-    };
-    const final = { ...operation, scheduledWorkIds: ['0Fq000000000001'] };
-    const f = await prepareService([
-      { statusCode: 201, body: JSON.stringify(preview) },
-      { statusCode: 201, body: JSON.stringify(first) },
-      { statusCode: 201, body: JSON.stringify(final) },
-    ]);
-    const plan = await f.service.preview({ flowName: 'Unit_Flow', versionNumber: 1 });
-    const progress = sandbox.spy();
-    const result = await f.service.execute(plan, { continuationDelayMs: 0, onProgress: progress });
-    expect(result.state).to.equal('DELETED');
-    expect(result.interviewIds).to.deep.equal(['0Fo000000000001']);
-    expect(result.scheduledWorkIds).to.deep.equal(['0Fq000000000001']);
-    expect(result.operations).to.have.length(2);
-    expect(result.reasons).to.deep.equal(first.reasons);
-    expect(progress.calledOnce).to.equal(true);
-    expect(f.request.callCount).to.equal(3);
-    const requests = f.request.getCalls().map((call) => call.args[0] as NativeRequest);
-    expect(requests.map((request) => request.url)).to.deep.equal([
-      'https://flow-c6-unit-test.invalid/services/data/v67.0/connect/interaction/flow-versions/force-delete/preview',
-      'https://flow-c6-unit-test.invalid/services/data/v67.0/connect/interaction/flow-versions/force-delete',
-      'https://flow-c6-unit-test.invalid/services/data/v67.0/connect/interaction/flow-versions/force-delete',
-    ]);
-    for (const request of requests)
-      expect(JSON.parse(request.body ?? '')).to.deep.equal({ contractVersion: '1', versionId });
-  });
+  for (const status of ['QUEUED', 'IN_PROGRESS']) {
+    it(`returns the ${status} job after one execution POST without a continuation or poll`, async () => {
+      const acknowledged = { ...operation, status };
+      const f = await prepareService([
+        { statusCode: 201, body: JSON.stringify(preview) },
+        { statusCode: 201, body: JSON.stringify(acknowledged) },
+      ]);
+      const plan = await f.service.preview({ flowName: 'Unit_Flow', versionNumber: 1 });
+      const result = await f.service.execute(plan);
+      expect(result.state).to.equal(status);
+      expect(result.status).to.equal(status);
+      expect(result.jobId).to.equal(operation.jobId);
+      expect(result.targetDeleted).to.equal(null);
+      expect(result.response).to.deep.equal(acknowledged);
+      expect(f.request.callCount).to.equal(2);
+      const requests = f.request.getCalls().map((call) => call.args[0] as NativeRequest);
+      expect(requests.map((request) => request.url)).to.deep.equal([
+        'https://flow-c6-unit-test.invalid/services/data/v69.0/connect/interaction/flow-versions/force-delete',
+        'https://flow-c6-unit-test.invalid/services/data/v69.0/connect/interaction/flow-versions/force-delete',
+      ]);
+      expect(requests.map((request) => JSON.parse(request.body ?? '') as unknown)).to.deep.equal([
+        { flowVersionId: versionId, dryRun: true },
+        { flowVersionId: versionId, dryRun: false },
+      ]);
+    });
+  }
 
-  it('stops after an HTTP error following acknowledged progress without retrying or changing version', async () => {
+  it('stops after an execution HTTP error without retrying, polling or changing version', async () => {
     const f = await prepareService([
       { statusCode: 201, body: JSON.stringify(preview) },
-      { statusCode: 201, body: JSON.stringify({ ...operation, outcome: 'IN_PROGRESS', hasMore: true }) },
       { statusCode: 503, body: JSON.stringify([{ errorCode: 'SERVER_UNAVAILABLE', message: privateDetail }]) },
     ]);
     const plan = await f.service.preview({ flowName: 'Unit_Flow', versionNumber: 1 });
-    const result = await f.service.execute(plan, { continuationDelayMs: 0 });
+    const result = await f.service.execute(plan);
     expect(result.state).to.equal('UNKNOWN');
-    expect(result.hasMore).to.equal(false);
-    expect(result.operations).to.have.length(1);
-    expect(result.operations[0].hasMore).to.equal(true);
+    expect(result.targetDeleted).to.equal(null);
+    expect(result.jobId).to.equal(null);
     expect(result.error?.message).to.include('503').and.not.to.include(privateDetail);
-    expect(f.request.callCount).to.equal(3);
+    expect(f.request.callCount).to.equal(2);
   });
 
-  it('displays the permission block from execute rather than requiring or granting it during preview', async () => {
+  it('preserves blockers returned after preview and queues no replacement request', async () => {
     const blocked = {
       ...operation,
       outcome: 'BLOCKED',
-      reasons: [{ code: 'INSUFFICIENT_ACCESS', message: 'ForceDeleteFlowVersions is required.', relatedResources: [] }],
+      blockers: [
+        { code: 'INTERVIEW_RUNNING', message: 'An interview started running.' },
+        { code: 'ORCHESTRATION_IN_PROGRESS', message: 'An orchestration is still in progress.' },
+      ],
+      interviewCount: 2,
+      interviewCountsByStatus: [
+        { status: 'Paused', count: 1 },
+        { status: 'Running', count: 1 },
+      ],
+      runningInterviewCount: 1,
+      orchestrationInterviewCount: 1,
+      jobId: null,
+      status: null,
     };
     const f = await prepareService([
       { statusCode: 201, body: JSON.stringify(preview) },
       { statusCode: 201, body: JSON.stringify(blocked) },
     ]);
     const plan = await f.service.preview({ flowName: 'Unit_Flow', versionNumber: 1 });
-    expect(plan.executionBlockers).to.deep.equal([]);
-    const result = await f.service.execute(plan, { continuationDelayMs: 0 });
+    const result = await f.service.execute(plan);
     expect(result.state).to.equal('BLOCKED');
-    expect(result.reasons).to.deep.equal(blocked.reasons);
+    expect(result.response?.blockers).to.deep.equal(blocked.blockers);
+    expect(result.jobId).to.equal(null);
     expect(f.request.callCount).to.equal(2);
+  });
+
+  it('requires permission on preview and does not attempt execution after HTTP 403', async () => {
+    const f = await prepareService([
+      {
+        statusCode: 403,
+        body: JSON.stringify([
+          {
+            errorCode: 'INSUFFICIENT_ACCESS_OR_READONLY',
+            message: 'Force Delete Flow Versions permission is required.',
+          },
+        ]),
+      },
+    ]);
+    let failure: unknown;
+    try {
+      await f.service.preview({ flowName: 'Unit_Flow', versionNumber: 1 });
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).to.be.instanceOf(Error);
+    expect((failure as Error).message).to.include('403');
+    expect(f.request.calledOnce).to.equal(true);
+    expect(JSON.parse((f.request.firstCall.args[0] as NativeRequest).body ?? '')).to.deep.equal({
+      flowVersionId: versionId,
+      dryRun: true,
+    });
+  });
+
+  it('rejects an older selected API version without making an HTTP request', async () => {
+    const f = await setup([], '68.0');
+    let failure: unknown;
+    try {
+      await f.adapter.previewVersion({ versionId });
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).to.be.instanceOf(Error);
+    expect((failure as Error).message).to.include('69.0 or later');
+    expect(f.request.called).to.equal(false);
   });
 });

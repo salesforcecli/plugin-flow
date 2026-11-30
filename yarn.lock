@@ -1528,9 +1528,9 @@
     typescript "^6.0.0"
     wireit "^0.14.13"
 
-"@salesforce/flow-node@git+https://github.com/forcedotcom/flows.git#b308692c181c77b2bf2a77221fc7ee303225f1c8":
+"@salesforce/flow-node@git+https://github.com/forcedotcom/flows.git#39518d76f52f2c780c568ca93eff5da4cb3246dc":
   version "0.1.0"
-  resolved "git+https://github.com/forcedotcom/flows.git#b308692c181c77b2bf2a77221fc7ee303225f1c8"
+  resolved "git+https://github.com/forcedotcom/flows.git#39518d76f52f2c780c568ca93eff5da4cb3246dc"
   dependencies:
     "@salesforce/core" "^9.4.1"
 

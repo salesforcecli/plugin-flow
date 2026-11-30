@@ -4,7 +4,7 @@ Report the status of an existing Flow version job.
 
 # description
 
-Use the job ID printed when an async Flow version job is queued. Read /xds/operation/{jobId} using the authenticated org and API version. Use API 69.0 for current Flow version jobs. This command reads job status only; it does not poll, submit, cancel or resume jobs, or delete versions.
+Use the job ID printed when a Flow version job is queued. Read /xds/operation/{jobId} using the authenticated org and API version. The API version is selected automatically from your Salesforce CLI configuration or the org's latest supported version. Use --api-version only when you need an override, and keep any override consistent with the command that submitted the job. This command reads job status only; it does not poll, submit, cancel or resume jobs, or delete versions.
 
 Display the job ID, status, target org and API version. Status is Scheduled, Running, Complete or Error. Run this command again later for a new snapshot. Closing the CLI does not cancel the server job.
 
@@ -18,11 +18,11 @@ Use --json for automation. The report contains jobId, status, targetOrg and apiV
 
 - Check a job using the ID returned by async prune:
 
-  <%= config.bin %> <%= command.id %> --target-org my-org --api-version 69.0 --job-id 08P000000000001
+  <%= config.bin %> <%= command.id %> --target-org my-org --job-id 08P000000000001
 
 - Return the current job status as JSON:
 
-  <%= config.bin %> <%= command.id %> --target-org my-org --api-version 69.0 --job-id 08P000000000001 --json
+  <%= config.bin %> <%= command.id %> --target-org my-org --job-id 08P000000000001 --json
 
 # flags.job-id.summary
 

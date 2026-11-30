@@ -8,7 +8,7 @@
     "@oclif/core": "^5.0.0",
     "@salesforce/apex-node": "^9.0.7",
     "@salesforce/core": "^9.1.9",
-    "@salesforce/flow-node": "git+https://github.com/forcedotcom/flows.git#b308692c181c77b2bf2a77221fc7ee303225f1c8",
+    "@salesforce/flow-node": "git+https://github.com/forcedotcom/flows.git#39518d76f52f2c780c568ca93eff5da4cb3246dc",
     "@salesforce/kit": "^4.0.0",
     "@salesforce/sf-plugins-core": "^13.0.4",
     "ansis": "^3.17.0"

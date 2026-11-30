@@ -58,24 +58,13 @@ export type ForceDeleteCommandInput = {
 const terminalText = (value: unknown): string =>
   stripVTControlCharacters(String(value)).replace(/[\p{Cc}\p{Cf}]/gu, ' ');
 const nullableText = (value: string | null): string => (value === null ? 'Not supplied' : terminalText(value));
-const detailText = (value: unknown): string => {
-  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-    const detail = value as Record<string, unknown>;
-    if (typeof detail.code === 'string' && typeof detail.message === 'string')
-      return terminalText(`${detail.code}: ${detail.message}`);
-  }
-  return terminalText(typeof value === 'string' ? value : JSON.stringify(value));
-};
-
-const reasonLines = (reasons: FlowVersionForceDeletePlan['impact']['reasons']): string[] =>
-  reasons.flatMap((reason) => {
-    const count = reason.count == null ? '' : ` (${reason.count})`;
-    const message = reason.message == null ? '' : `: ${terminalText(reason.message)}`;
-    return [
-      `  ${terminalText(reason.code)}${count}${message}`,
-      ...(reason.relatedResources ?? []).map((resource) => `    Related resource: ${detailText(resource)}`),
-    ];
+const blockerLines = (blockers: FlowVersionForceDeletePlan['impact']['blockers']): string[] =>
+  blockers.map((blocker) => {
+    const message = blocker.message == null ? '' : `: ${terminalText(blocker.message)}`;
+    return `  ${terminalText(blocker.code)}${message}`;
   });
+const qualifiedFlowName = (plan: FlowVersionForceDeletePlan): string =>
+  plan.namespace ? `${plan.namespace}__${plan.flowName}` : plan.flowName;
 
 export const forceDeleteVersionNumber = (value: string): number => {
   const number = /^[1-9]\d*$/.test(value) ? Number(value) : Number.NaN;
@@ -92,51 +81,51 @@ export const assertForceDeleteTerminal = (json: boolean): void => {
 
 export const formatVersionForceDeleteReport = (report: FlowVersionForceDeleteCommandReport): string => {
   const { plan } = report;
-  const { impact } = plan;
+  const impact = report.deletion?.response ?? plan.impact;
+  const blockers = report.deletion?.response?.blockers ?? plan.executionBlockers;
   const lines = [
     '=== Flow version force deletion',
     `Target org: ${terminalText(report.targetOrg)} | API: ${terminalText(report.apiVersion)} | Mode: FORCE`,
-    `Flow: ${nullableText(impact.flowApiName)} | Version: ${plan.versionNumber} | Status: ${nullableText(
-      impact.versionStatus
+    `Flow: ${terminalText(qualifiedFlowName(plan))} | Version: ${plan.versionNumber} | Status: ${nullableText(
+      plan.versionStatus
     )}`,
     `Definition: ${terminalText(plan.definitionId)} | Version ID: ${terminalText(plan.versionId)}`,
     '',
-    '=== Impact preview',
-    `Preview deletable: ${impact.deletable} | Evaluation complete: ${impact.evaluationComplete}`,
-    `Coverage: ${terminalText(impact.coverage)} | Eligibility advisory: ${impact.eligibilityIsAdvisory}`,
-    `Interview count lower bound: ${impact.interviewCountLowerBound} | Interview list truncated: ${impact.interviewsTruncated}`,
+    report.deletion?.response ? '=== Impact at submission' : '=== Impact preview',
+    `Backend assessment: ${terminalText(impact.outcome)}`,
+    `Flow interviews: ${impact.interviewCount}`,
+    `Running interviews: ${impact.runningInterviewCount}`,
+    `Orchestration interviews: ${impact.orchestrationInterviewCount}`,
+    `Autosaved interviews: ${impact.autosavedInterviewCount}`,
+    `Autosave status records: ${impact.autosaveStatusRecordCount}`,
     '',
-    'Reasons:',
+    'Interviews by status:',
   ];
-  if (impact.reasons.length === 0) lines.push('  None reported.');
-  lines.push(...reasonLines(impact.reasons));
-  lines.push('', 'Interviews:');
-  if (impact.interviews.length === 0) lines.push('  None returned.');
-  for (const interview of impact.interviews)
-    lines.push(
-      `  ${terminalText(interview.id)} | Status: ${nullableText(interview.status)} | Label: ${nullableText(
-        interview.label
-      )}`,
-      `    Created: ${nullableText(interview.createdDate)} | Owner: ${nullableText(interview.ownerId)}`
-    );
-  lines.push(
-    '',
-    `Force execution request: ${plan.executionBlockers.length === 0 ? 'Allowed by preview checks' : 'Blocked'}`
-  );
-  for (const blocker of plan.executionBlockers)
-    lines.push(`  ${terminalText(blocker.code)}: ${terminalText(blocker.message)}`);
+  if (impact.interviewCountsByStatus.length === 0) lines.push('  None reported.');
+  for (const item of impact.interviewCountsByStatus)
+    lines.push(`  ${item.status === '' ? '(blank)' : terminalText(item.status)}: ${item.count}`);
+  lines.push('', 'Blockers:');
+  if (blockers.length === 0) lines.push('  None reported.');
+  lines.push(...blockerLines(blockers));
   lines.push('', messages.getMessage('forceIrreversible'));
   if (report.deletion) {
     const deletion = report.deletion;
     lines.push('', '=== Result', `Outcome: ${report.outcome}`);
-    if (deletion.operationId !== null) lines.push(`Operation: ${terminalText(deletion.operationId)}`);
-    lines.push(...reasonLines(deletion.reasons));
-    for (const error of deletion.errors) lines.push(`  Error: ${detailText(error)}`);
+    if (deletion.state === 'QUEUED' || deletion.state === 'IN_PROGRESS') {
+      lines.push(
+        messages.getMessage(deletion.state === 'QUEUED' ? 'forceQueued' : 'forceInProgress', [
+          terminalText(deletion.jobId),
+        ]),
+        `Submission status: ${terminalText(deletion.status)}`,
+        messages.getMessage('forceJobReportCommand', [
+          'sf',
+          terminalText(report.targetOrg),
+          terminalText(report.apiVersion),
+          terminalText(deletion.jobId),
+        ])
+      );
+    }
     if (deletion.error) lines.push(`${terminalText(deletion.error.code)}: ${terminalText(deletion.error.message)}`);
-    if (deletion.interviewIds.length > 0)
-      lines.push(`Reported interview IDs: ${deletion.interviewIds.map(terminalText).join(', ')}`);
-    if (deletion.scheduledWorkIds.length > 0)
-      lines.push(`Reported scheduled work IDs: ${deletion.scheduledWorkIds.map(terminalText).join(', ')}`);
     if (deletion.state === 'UNKNOWN') lines.push(messages.getMessage('forceUnknown'));
   } else {
     lines.push('', `Outcome: ${report.outcome}`, messages.getMessage('forceNoMutation'));
@@ -173,6 +162,12 @@ export const runForceVersionDeletion = async (
     deletion: null,
   };
   try {
+    if (plan.impact.outcome === 'NOT_FOUND') {
+      report.outcome = 'NOT_FOUND';
+      process.exitCode = 1;
+      input.display(formatVersionForceDeleteReport(report));
+      return report;
+    }
     if (input.dryRun) {
       if (!input.json) input.display(formatVersionForceDeleteReport(report));
       return report;
@@ -186,7 +181,7 @@ export const runForceVersionDeletion = async (
     assertForceDeleteTerminal(input.json);
     input.display(formatVersionForceDeleteReport(report));
     if (input.yes) input.display(messages.getMessage('forceYesIgnored'));
-    const flowApiName = plan.impact.flowApiName;
+    const flowApiName = qualifiedFlowName(plan);
     if (!flowApiName || plan.impact.versionNumber !== plan.versionNumber)
       throw new SfError(messages.getMessage('forceInvalidPreview'), 'InvalidForceDeletePreview');
     let confirmed: boolean;
@@ -218,24 +213,16 @@ export const runForceVersionDeletion = async (
     process.once('SIGINT', interrupt);
     process.once('SIGTERM', interrupt);
     try {
-      report.deletion = await service
-        .execute(plan, {
-          signal: controller.signal,
-          onProgress: (operation): void => {
-            input.display(
-              `Force deletion IN_PROGRESS | Operation: ${terminalText(
-                operation.operationId
-              )} | Version ID: ${terminalText(operation.versionId)}`
-            );
-          },
-        })
-        .catch(sdkError);
+      report.deletion = await service.execute(plan, { signal: controller.signal }).catch(sdkError);
     } finally {
       process.off('SIGINT', interrupt);
       process.off('SIGTERM', interrupt);
     }
     report.outcome = report.deletion.state;
-    process.exitCode = mutationExitCode(projectForceReport(report));
+    process.exitCode =
+      report.outcome === 'QUEUED' || report.outcome === 'IN_PROGRESS'
+        ? 0
+        : mutationExitCode(projectForceReport(report));
     if (!input.json) input.display(formatVersionForceDeleteReport(report));
     return report;
   } finally {
