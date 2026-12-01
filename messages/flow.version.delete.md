@@ -10,6 +10,10 @@ Preparing Flow version preview
 
 Failed
 
+# warning.keepOneVersion
+
+The selection includes all %s existing versions of %s. At least one version must remain. "Eligible" reflects each version's list result, not the batch outcome. If all versions pass Core's batch checks, Core keeps the newest version; execution reports the final per-version results.
+
 # description
 
 Select versions of one Flow by API name. Use --namespace separately for a namespaced Flow. Asynchronous normal deletion and force deletion require API 69.0 or later. The API-version flag is optional: the CLI uses the configured version or discovers the latest version supported by the org. Use --api-version only when an explicit override is needed; the command does not silently replace an older configured version.
@@ -24,7 +28,7 @@ With --async, approval submits one BULK_DELETE job containing a JSON array of th
 
 A normal preview reads each selected version's deletable flag, reason code, message and saved-interview count from the list. Preview does not send a deletion or job request. HAS_INTERVIEWS is displayed as INTERVIEWS (n) using the list's savedInterviewCount, including zero; the CLI does not calculate this total. Both execution modes send every resolved selected ID, including versions blocked in the list. Core rechecks the versions during execution. Missing version numbers remain visible and are never substituted. An execution request with no existing selected versions stops after preview with exit code 1, without confirmation or a deletion request. Requests are not automatically retried.
 
-Last-version protection and other deletion rules are enforced by Core. Preview displays the list's current result; it does not simulate a different deletion policy.
+Last-version protection and other deletion rules are enforced by Core. List eligibility is checked one version at a time. When the selection covers every existing version and all list checks pass, the preview labels the rows Eligible and warns that at least one version must remain. Core applies the keep-one rule to the whole batch during execution; list eligibility alone is not a promise that every selected version will be deleted. JSON includes this notice in the standard warnings array without changing the API's individual deletable values.
 
 Value options also accept the compatible bare name/value form: target-org my-org flow MyFlow versions 1,2,4-6. Bare and dashed options can be mixed, including repeated versions. Supported bare names are target-org, flow, versions, namespace and api-version. Boolean options still require dashes. Singleton value options cannot be repeated.
 

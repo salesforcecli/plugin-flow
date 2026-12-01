@@ -129,6 +129,7 @@ describe('flow version delete command', () => {
   let log: sinon.SinonStub;
   let logJson: sinon.SinonStub;
   let logToStderr: sinon.SinonStub;
+  let warn: sinon.SinonStub;
   let confirm: sinon.SinonStub;
   let createOrg: sinon.SinonStub;
   let getConnection: sinon.SinonStub;
@@ -162,7 +163,7 @@ describe('flow version delete command', () => {
     setInteractive(false);
     plan = planFixture();
     deletion = deletionFixture(plan);
-    ({ log, logJson, logToStderr } = stubSfCommandUx(sandbox));
+    ({ log, logJson, logToStderr, warn } = stubSfCommandUx(sandbox));
     spinner = stubSpinner(sandbox);
     confirm = sandbox.stub(ConfirmationPrompt.prototype, 'confirm').resolves(false);
     getConnection = sandbox.stub().returns({
@@ -286,6 +287,121 @@ describe('flow version delete command', () => {
     await runNormal([...args, '--json']);
     expect(submit.called || wait.called || confirm.called || log.called || logToStderr.called).to.equal(false);
     expect(logJson.calledOnce).to.equal(true);
+  });
+
+  describe('selection of every existing version', () => {
+    const allArgs = ['--target-org', 'source', '--flow', 'Invoice_Approval', '--versions', '1-6'];
+    const selectAllVersions = (): void => {
+      plan.requestedVersions = [1, 2, 3, 4, 5, 6];
+      plan.versions = plan.requestedVersions.map(targetFixture);
+      plan.availableVersionCount = 6;
+      deletion = deletionFixture(plan);
+    };
+
+    it('warns about the keep-one batch check without presenting every eligible version as a promised deletion', async () => {
+      selectAllVersions();
+      const before = structuredClone(plan);
+      const result = await runNormal([...allArgs, '--dry-run']);
+      expect(warn.calledOnce).to.equal(true);
+      expect(String(warn.firstCall.args[0]))
+        .to.include('all 6 existing versions')
+        .and.include('At least one version must remain')
+        .and.include('not the batch outcome');
+      const output = log
+        .getCalls()
+        .map((call) => String(call.args[0]))
+        .join('\n');
+      expect(output).to.include('Eligible').and.not.include('Would delete').and.not.include('LAST_VERSION');
+      expect(result.results.every((row) => row.action === 'delete' && row.deletable === true)).to.equal(true);
+      expect(result.results.every((row) => row.reasonCode === null && !row.blockingReasons)).to.equal(true);
+      expect(result.summary.blocked).to.equal(0);
+      expect(plan).to.deep.equal(before);
+      expect(execute.called || submit.called || confirm.called).to.equal(false);
+    });
+
+    it('includes the notice in the standard JSON warnings envelope while preserving Core list facts', async () => {
+      selectAllVersions();
+      warn.restore();
+      const result = await runNormal([...allArgs, '--dry-run', '--json']);
+      const envelope = logJson.firstCall.args[0] as { warnings: string[]; result: FlowVersionCommandResult };
+      expect(envelope.warnings).to.have.length(1);
+      expect(envelope.warnings[0])
+        .to.include('all 6 existing versions')
+        .and.include('At least one version must remain');
+      expect(envelope.result).to.deep.equal(result);
+      expect(result.results.every((row) => row.action === 'delete' && row.deletable === true)).to.equal(true);
+      expect(JSON.stringify(result)).not.to.include('LAST_VERSION');
+      expect(result.summary.blocked).to.equal(0);
+      expect(log.called || execute.called || submit.called || confirm.called).to.equal(false);
+      expect(validateReport(result), JSON.stringify(validateReport.errors)).to.equal(true);
+    });
+
+    it('does not warn when eligible requested versions are only a subset of the Flow', async () => {
+      await runNormal([...args, '--dry-run']);
+      expect(warn.called).to.equal(false);
+      expect(String(log.firstCall.args[0])).to.include('Would delete');
+    });
+
+    for (const outcome of ['BLOCKED', 'ERROR'] as const) {
+      it(`does not imply that the all-pass keep-one rule applies when an existing version is ${outcome}`, async () => {
+        selectAllVersions();
+        const selected = plan.versions[0];
+        selected.deletable = false;
+        selected.assessment = {
+          versionId: selected.versionId!,
+          outcome,
+          reasonCode: outcome === 'BLOCKED' ? 'ACTIVE_VERSION' : 'OPERATIONAL',
+          message: outcome === 'BLOCKED' ? 'The active version cannot be deleted.' : null,
+          evidence: [],
+        };
+        await runNormal([...allArgs, '--dry-run']);
+        expect(warn.called).to.equal(false);
+        expect(String(log.firstCall.args[0])).to.include('Would delete').and.not.include('LAST_VERSION');
+        expect(execute.called || submit.called || confirm.called).to.equal(false);
+      });
+    }
+
+    it('still identifies the complete resolved selection when an extra requested number is missing', async () => {
+      selectAllVersions();
+      const missing = targetFixture(9);
+      missing.versionId = null;
+      missing.assessment = null;
+      missing.error = { code: 'VERSION_NOT_FOUND', message: 'Version 9 does not exist.' };
+      plan.requestedVersions.push(9);
+      plan.versions.push(missing);
+      const result = await runNormal([...allArgs, '--versions', '9', '--dry-run']);
+      expect(warn.calledOnce).to.equal(true);
+      expect(String(warn.firstCall.args[0])).to.include('all 6 existing versions');
+      expect(String(log.firstCall.args[0])).to.include('Eligible').and.include('Version 9 does not exist.');
+      expect(result.results.at(-1)?.error).to.equal('Version 9 does not exist.');
+      expect(result.summary.failed).to.equal(1);
+      expect(JSON.stringify(result)).not.to.include('LAST_VERSION');
+      expect(execute.called || submit.called || confirm.called).to.equal(false);
+    });
+
+    it('submits the complete approved selection and displays the actual Core LAST_VERSION result', async () => {
+      selectAllVersions();
+      deletion.outcome = 'PARTIAL';
+      Object.assign(deletion.results[5], {
+        state: 'BLOCKED',
+        targetDeleted: false,
+        coreResult: {
+          versionId: plan.versions[5].versionId,
+          outcome: 'BLOCKED',
+          reasonCode: 'LAST_VERSION',
+          message: 'The Flow must retain at least one version.',
+          evidence: [],
+        },
+      });
+      const result = await runNormal([...allArgs, '--no-prompt', '--json']);
+      expect(warn.calledOnce).to.equal(true);
+      expect(execute.calledOnceWithExactly(plan)).to.equal(true);
+      expect(plan.versions).to.have.length(6);
+      expect(plan.versions.every((row) => row.deletable === true && row.assessment?.outcome === 'PASS')).to.equal(true);
+      expect(result.summary).to.include({ succeeded: 5, blocked: 1 });
+      expect(result.results[5].blockingReasons?.[0].code).to.equal('LAST_VERSION');
+      expect(process.exitCode).to.equal(68);
+    });
   });
 
   it('shows the list preview before its one-minute default-no prompt, then cancels without submitting', async () => {

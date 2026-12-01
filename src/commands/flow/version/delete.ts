@@ -145,7 +145,18 @@ const detail = (code: string | null, message: string | null, count: number | nul
 
 type DisplayRow = { version: number; result: string; detail: string };
 
+/** C1 evaluates each version independently; covering the whole Flow needs Core's batch keep-one check. */
+const requiresKeepOneValidation = (plan: FlowVersionDeletePlan): boolean => {
+  const resolved = plan.versions.filter((version) => version.versionId !== null);
+  return (
+    plan.availableVersionCount > 0 &&
+    new Set(resolved.map((version) => version.versionId)).size === plan.availableVersionCount &&
+    resolved.every((version) => !version.error && version.assessment?.outcome === 'PASS' && version.deletable !== false)
+  );
+};
+
 export const formatVersionDeleteReport = (report: FlowVersionDeleteCommandReport, includeWarnings = true): string => {
+  const keepOneCheck = report.deletion === null && requiresKeepOneValidation(report.plan);
   const rows: DisplayRow[] = report.deletion
     ? report.deletion.results.map((target) => {
         const core = target.coreResult;
@@ -175,7 +186,11 @@ export const formatVersionDeleteReport = (report: FlowVersionDeleteCommandReport
           .filter(Boolean)
           .join('; ');
         if (assessment?.outcome === 'PASS')
-          return { version: target.versionNumber, result: 'Would delete', detail: listDetail };
+          return {
+            version: target.versionNumber,
+            result: keepOneCheck ? 'Eligible' : 'Would delete',
+            detail: listDetail,
+          };
         if (assessment?.outcome === 'BLOCKED')
           return {
             version: target.versionNumber,
@@ -342,6 +357,8 @@ export default class FlowVersionDelete extends SfCommand<FlowVersionDeleteComman
       plan,
       deletion: null,
     };
+    if (requiresKeepOneValidation(plan))
+      this.warn(messages.getMessage('warning.keepOneVersion', [plan.availableVersionCount, formattedFlowName(plan)]));
     if (flags.async) return this.runAsyncDelete(report, new ConnectFlowVersionJobClient(connection), approved, json);
     return this.runNormalDeletion(report, service, approved, json);
   }

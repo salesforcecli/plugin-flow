@@ -267,6 +267,49 @@ describe('flow version delete --async command', () => {
     expect(validateReport(report), JSON.stringify(validateReport.errors)).to.equal(true);
   });
 
+  it('warns for an all-eligible complete selection but queues every exact requested ID for Core batch validation', async () => {
+    plan = planFixture([1, 2, 3, 4, 5, 6]);
+    plan.availableVersionCount = 6;
+    for (const version of plan.versions) {
+      version.status = 'Draft';
+      version.deletable = true;
+      version.assessment = {
+        versionId: version.versionId!,
+        outcome: 'PASS',
+        reasonCode: null,
+        message: null,
+        evidence: [],
+      };
+    }
+    const report = await runAsync([
+      '--target-org',
+      'source',
+      '--flow',
+      'Invoice',
+      '--versions',
+      '1-6',
+      '--async',
+      '--no-prompt',
+      '--json',
+    ]);
+    expect(warn.calledOnce).to.equal(true);
+    expect(String(warn.firstCall.args[0]))
+      .to.include('all 6 existing versions')
+      .and.include('At least one version must remain');
+    expect(
+      submit.calledOnceWithExactly(
+        plan.versions.map((version) => version.versionId),
+        { expectedOrgId: plan.orgId }
+      )
+    ).to.equal(true);
+    expect(report.queuedVersions).to.deep.equal([1, 2, 3, 4, 5, 6]);
+    expect(report).to.include({ outcome: 'queued', jobId, status: 'Scheduled' });
+    expect(JSON.stringify(report)).not.to.include('LAST_VERSION');
+    expect(operation.called || list.called || execute.called || deleteVersions.called || confirm.called).to.equal(
+      false
+    );
+  });
+
   it('queues the resolved selection even when every preview assessment is blocked', async () => {
     for (const version of plan.versions)
       version.assessment = {
