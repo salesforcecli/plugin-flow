@@ -79,7 +79,10 @@ export const assertForceDeleteTerminal = (json: boolean): void => {
   }
 };
 
-export const formatVersionForceDeleteReport = (report: FlowVersionForceDeleteCommandReport): string => {
+export const formatVersionForceDeleteReport = (
+  report: FlowVersionForceDeleteCommandReport,
+  options: { awaitingConfirmation?: boolean } = {}
+): string => {
   const { plan } = report;
   const impact = report.deletion?.response ?? plan.impact;
   const blockers = report.deletion?.response?.blockers ?? plan.executionBlockers;
@@ -126,6 +129,8 @@ export const formatVersionForceDeleteReport = (report: FlowVersionForceDeleteCom
     }
     if (deletion.error) lines.push(`${terminalText(deletion.error.code)}: ${terminalText(deletion.error.message)}`);
     if (deletion.state === 'UNKNOWN') lines.push(messages.getMessage('forceUnknown'));
+  } else if (options.awaitingConfirmation) {
+    lines.push('', messages.getMessage('forceAwaitingConfirmation'));
   } else {
     lines.push('', `Outcome: ${report.outcome}`, messages.getMessage('forceNoMutation'));
   }
@@ -178,7 +183,7 @@ export const runForceVersionDeletion = async (
       return report;
     }
     assertForceDeleteTerminal(input.json);
-    input.display(formatVersionForceDeleteReport(report));
+    input.display(formatVersionForceDeleteReport(report, { awaitingConfirmation: true }));
     if (input.yes) input.display(messages.getMessage('forceYesIgnored'));
     const flowApiName = qualifiedFlowName(plan);
     if (!flowApiName || plan.impact.versionNumber !== plan.versionNumber)

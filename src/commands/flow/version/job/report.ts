@@ -18,6 +18,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { Messages, SfError } from '@salesforce/core';
 import { FlowVersionError, FlowVersionPruneJobRequestError } from '@salesforce/flow-node';
 import { Flags, SfCommand } from '@salesforce/sf-plugins-core';
+import { getFlowVersionConnection } from '../../../../flowVersionConnection.js';
 import { loadFlowVersionJobStatus } from '../../../../services/flowVersionJobReport.js';
 import { formatFlowVersionJobReport, type FlowVersionJobReport } from '../../../../reporters/flowVersionJobReport.js';
 
@@ -42,7 +43,7 @@ export default class FlowVersionJobReportCommand extends SfCommand<FlowVersionJo
   public async run(): Promise<FlowVersionJobReport> {
     const { flags } = await this.parse(FlowVersionJobReportCommand);
     const org = flags['target-org'];
-    const connection = org.getConnection(flags['api-version']);
+    const connection = await getFlowVersionConnection(org, flags['api-version'], 69);
     const operation = await loadFlowVersionJobStatus(connection, flags['job-id']).catch((error: unknown) => {
       if (!(error instanceof FlowVersionError)) throw error;
       const code = error.code;

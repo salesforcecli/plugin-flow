@@ -183,6 +183,10 @@ describe('flow version delete --force command', () => {
 
   it('routes dry-run only through force preview and returns the new report schema', async () => {
     const report = await runForce([...args, '--dry-run']);
+    expect(log.firstCall.args[0])
+      .to.include('Outcome: PREVIEWED')
+      .and.include('No force-delete execution request has been sent.')
+      .and.not.include('Confirm below to queue force deletion');
     expect(
       preview.calledOnceWithExactly({ flowName: 'Invoice_Approval', versionNumber: 2, namespace: undefined })
     ).to.equal(true);
@@ -285,6 +289,10 @@ describe('flow version delete --force command', () => {
       .and.include('Autosaved: 1')
       .and.include('Autosave status records: 3');
     expect(log.calledBefore(confirm)).to.equal(true);
+    expect(log.firstCall.args[0])
+      .to.include('Confirm below to queue force deletion')
+      .and.not.include('Outcome: PREVIEWED')
+      .and.not.include('No force-delete execution request has been sent.');
     expect(
       log
         .getCalls()

@@ -2,6 +2,14 @@
 
 Delete selected Flow versions normally, or force-delete one version with interactive confirmation.
 
+# progress.loadingPreview
+
+Preparing Flow version preview
+
+# progress.failed
+
+Failed
+
 # description
 
 Select versions of one Flow by API name. Use --namespace separately for a namespaced Flow. Asynchronous normal deletion and force deletion require API 69.0 or later. The API-version flag is optional: the CLI uses the configured version or discovers the latest version supported by the org. Use --api-version only when an explicit override is needed; the command does not silently replace an older configured version.
@@ -141,6 +149,10 @@ The force-delete job removes the affected flow interviews and this Flow version.
 # forceNoMutation
 
 No force-delete execution request has been sent.
+
+# forceAwaitingConfirmation
+
+Review the impact above. Confirm below to queue force deletion. No job has been submitted yet.
 
 # forceUnknown
 

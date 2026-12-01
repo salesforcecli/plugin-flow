@@ -465,7 +465,7 @@ describe('flow version list command', () => {
       getAuthInfoFields: () => ({ orgId: '00D000000000001EAA' }),
       request,
     });
-    const error = await expectError(args, '67.0');
+    const error = await expectError([...args, '--api-version', '66.0'], '67.0');
     expect((error as SfError).exitCode).to.equal(2);
     expect(request.called).to.equal(false);
   });

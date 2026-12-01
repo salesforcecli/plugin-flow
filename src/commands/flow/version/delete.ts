@@ -42,6 +42,7 @@ import {
   type FlowVersionForceCommandResult,
 } from '../../../reporters/flowVersionPublicReport.js';
 import { publicBlockingReason } from '../../../reporters/flowVersionReasons.js';
+import { getFlowVersionConnection } from '../../../flowVersionConnection.js';
 import {
   assertForceDeleteTerminal,
   forceDeleteVersionNumber,
@@ -261,6 +262,18 @@ export default class FlowVersionDelete extends SfCommand<FlowVersionDeleteComman
   };
 
   public async run(): Promise<FlowVersionDeleteCommandResult> {
+    this.spinner.start(messages.getMessage('progress.loadingPreview'));
+    try {
+      return await this.runCommand();
+    } catch (error) {
+      this.spinner.stop(messages.getMessage('progress.failed'));
+      throw error;
+    } finally {
+      this.spinner.stop();
+    }
+  }
+
+  private async runCommand(): Promise<FlowVersionDeleteCommandResult> {
     const { flags } = await this.parse(
       {
         flags: FlowVersionDelete.flags,
@@ -282,7 +295,7 @@ export default class FlowVersionDelete extends SfCommand<FlowVersionDeleteComman
       assertForceDeleteTerminal(json);
       const org = flags['target-org'];
       const internalReport = await runForceVersionDeletion({
-        connection: org.getConnection(flags['api-version']),
+        connection: await getFlowVersionConnection(org, flags['api-version'], 69),
         targetOrg: org.getUsername() ?? 'authenticated org',
         flowName: flags.flow,
         versionNumber,
@@ -290,7 +303,10 @@ export default class FlowVersionDelete extends SfCommand<FlowVersionDeleteComman
         dryRun: flags['dry-run'],
         yes: approved,
         json,
-        display: (message: string): void => this.log(message),
+        display: (message: string): void => {
+          this.spinner.stop();
+          this.log(message);
+        },
       });
       process.exitCode = mutationExitCode(projectForceReport(internalReport));
       return projectForceCommandResult(internalReport);
@@ -303,7 +319,7 @@ export default class FlowVersionDelete extends SfCommand<FlowVersionDeleteComman
     const canPrompt = !json && process.stdin.isTTY === true && process.stdout.isTTY === true;
     const dryRun = flags['dry-run'] || (!approved && !canPrompt);
     const org = flags['target-org'];
-    const connection = org.getConnection(flags['api-version']);
+    const connection = await getFlowVersionConnection(org, flags['api-version'], flags.async ? 69 : 67);
     const apiVersion = Number.parseFloat(connection.getApiVersion());
     if (flags.async && (!Number.isFinite(apiVersion) || apiVersion < 69))
       throw messages.createError('error.jobsApiVersion', [connection.getApiVersion()], [], 2);
@@ -314,6 +330,7 @@ export default class FlowVersionDelete extends SfCommand<FlowVersionDeleteComman
         { preview: false }
       )
       .catch(sdkError);
+    this.spinner.stop();
     const report: FlowVersionDeleteCommandReport = {
       contractVersion: '2',
       mode: 'NORMAL',

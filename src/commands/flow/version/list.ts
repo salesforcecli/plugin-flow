@@ -23,6 +23,7 @@ import {
   type ConnectFlowVersionListVersion,
 } from '@salesforce/flow-node';
 import { Flags, SfCommand } from '@salesforce/sf-plugins-core';
+import { getFlowVersionConnection } from '../../../flowVersionConnection.js';
 import { listExitCode } from '../../../reporters/flowVersionMutationReport.js';
 import { formatFlowVersionTable, type FlowVersionTableRow } from '../../../ux/flowVersionTable.js';
 import {
@@ -158,7 +159,7 @@ export default class FlowVersionList extends SfCommand<FlowVersionListCommandRes
       throw messages.createError('error.invalidMinPercent', [], [], 2);
     }
     const org = flags['target-org'];
-    const connection = org.getConnection(flags['api-version']);
+    const connection = await getFlowVersionConnection(org, flags['api-version']);
     const inventory = await new ConnectFlowVersionListClient(connection)
       .list({
         ...(flags.flow === undefined ? {} : { flowName: flags.flow }),

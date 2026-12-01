@@ -30,7 +30,7 @@ import {
   type FlowVersionDeletePlan,
   type FlowVersionDeleteTarget,
 } from '@salesforce/flow-node';
-import { stubSfCommandUx } from '@salesforce/sf-plugins-core';
+import { stubSfCommandUx, stubSpinner } from '@salesforce/sf-plugins-core';
 import FlowVersionDelete, {
   formatVersionDeleteReport,
   type FlowVersionDeleteCommandReport,
@@ -132,6 +132,7 @@ describe('flow version delete command', () => {
   let confirm: sinon.SinonStub;
   let createOrg: sinon.SinonStub;
   let getConnection: sinon.SinonStub;
+  let spinner: ReturnType<typeof stubSpinner>;
   let originalExitCode: typeof process.exitCode;
   let originalIsTTY: PropertyDescriptor | undefined;
   let originalOutputTTY: PropertyDescriptor | undefined;
@@ -162,6 +163,7 @@ describe('flow version delete command', () => {
     plan = planFixture();
     deletion = deletionFixture(plan);
     ({ log, logJson, logToStderr } = stubSfCommandUx(sandbox));
+    spinner = stubSpinner(sandbox);
     confirm = sandbox.stub(ConfirmationPrompt.prototype, 'confirm').resolves(false);
     getConnection = sandbox.stub().returns({
       getApiVersion: () => '69.0',
@@ -198,6 +200,45 @@ describe('flow version delete command', () => {
     for (const signal of signals)
       for (const listener of process.listeners(signal))
         if (!originalSignalListeners.get(signal)?.includes(listener)) process.removeListener(signal, listener);
+  });
+
+  it('shows progress before connecting and stops before displaying the list preview', async () => {
+    createOrg.callsFake(async () => {
+      expect(spinner.start.calledOnceWithExactly('Preparing Flow version preview')).to.equal(true);
+      expect(spinner.stop.called).to.equal(false);
+      return { getConnection, getUsername: () => 'poc@example.com' };
+    });
+    planStub.callsFake(async () => {
+      expect(spinner.stop.called).to.equal(false);
+      return plan;
+    });
+    await runNormal([...args, '--dry-run']);
+    expect(spinner.stop.calledBefore(log)).to.equal(true);
+    expect(execute.called || submit.called || confirm.called).to.equal(false);
+  });
+
+  it('stops progress and reports connection errors without preparing or deleting versions', async () => {
+    createOrg.rejects(new SfError('The target org could not be reached.', 'ORG_CONNECTION_FAILED'));
+    await expectError([...args, '--dry-run'], 'could not be reached');
+    expect(spinner.stop.calledWithExactly('Failed')).to.equal(true);
+    expect(planStub.called || getConnection.called || execute.called || submit.called || log.called).to.equal(false);
+  });
+
+  it('stops progress after a failed list read without rendering a preview or deleting', async () => {
+    planStub.rejects(new FlowVersionError('ERROR_HTTP_503', 'The target org service is unavailable.'));
+    await expectError([...args, '--dry-run'], 'service is unavailable');
+    expect(spinner.stop.calledWithExactly('Failed')).to.equal(true);
+    expect(execute.called || submit.called || confirm.called || log.called).to.equal(false);
+  });
+
+  it('reports failed org discovery instead of treating the fallback API as unsupported', async () => {
+    const discovery = sandbox.stub().rejects({ statusCode: 503, message: 'Service unavailable.' });
+    getConnection.returns({ getApiVersion: () => '50.0', retrieveMaxApiVersion: discovery });
+    const error = await expectError([...args, '--dry-run'], 'Could not connect to the target org');
+    expect((error as SfError).name).to.equal('FLOW_ORG_CONNECTION_FAILED');
+    expect(discovery.calledOnce).to.equal(true);
+    expect(spinner.stop.calledWithExactly('Failed')).to.equal(true);
+    expect(planStub.called || execute.called || submit.called || log.called).to.equal(false);
   });
 
   it('forwards Flow, namespace, repeated selection and API values to a list-only plan', async () => {

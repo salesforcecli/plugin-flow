@@ -25,6 +25,7 @@ import {
   type FlowVersionDeleteResult,
 } from '@salesforce/flow-node';
 import { Flags, SfCommand } from '@salesforce/sf-plugins-core';
+import { getFlowVersionConnection } from '../../../flowVersionConnection.js';
 import { ConfirmationPrompt } from '../../../ux/confirmation.js';
 import { ConfirmationTimeoutError } from '../../../ux/confirmationTimeout.js';
 import {
@@ -314,7 +315,7 @@ export default class FlowVersionPrune extends SfCommand<FlowVersionPruneCommandR
     const canPrompt = !json && process.stdin.isTTY === true && process.stdout.isTTY === true;
     const dryRun = previewRequested(flags['dry-run'], approved, canPrompt);
     const org = flags['target-org'];
-    const connection = org.getConnection(flags['api-version']);
+    const connection = await getFlowVersionConnection(org, flags['api-version']);
     if (flags.async)
       return this.runAsyncPrune({
         connection,
