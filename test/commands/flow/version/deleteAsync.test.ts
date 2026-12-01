@@ -257,9 +257,8 @@ describe('flow version delete --async command', () => {
       .join('\n');
     expect(output.match(/Deletion job queued\./g)).to.have.lengthOf(1);
     expect(output).to.include(`Job ID: ${jobId}`);
-    expect(output).to.include(
-      `flow version job report --target-org async-unit@example.invalid --api-version 69.0 --job-id ${jobId}`
-    );
+    expect(output).to.include(`flow version job report --target-org async-unit@example.invalid --job-id ${jobId}`);
+    expect(output).not.to.include('--api-version');
     expect(output).not.to.include('Dry run.');
     expect(output).not.to.include('Succeeded');
     expect(output).not.to.include('succeeded,');

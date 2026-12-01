@@ -130,7 +130,7 @@ Prune job queued. Job ID: %s | Status: Scheduled. The job continues server-side 
 
 # asyncReportCommand
 
-Check status: %s flow version job report --target-org %s --api-version %s --job-id %s
+Check status: %s flow version job report --target-org %s --job-id %s
 
 # asyncPreviewNotice
 

@@ -120,7 +120,6 @@ export const formatVersionForceDeleteReport = (report: FlowVersionForceDeleteCom
         messages.getMessage('forceJobReportCommand', [
           'sf',
           terminalText(report.targetOrg),
-          terminalText(report.apiVersion),
           terminalText(deletion.jobId),
         ])
       );

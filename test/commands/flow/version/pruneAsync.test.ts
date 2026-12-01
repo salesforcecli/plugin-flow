@@ -420,7 +420,7 @@ describe('flow version prune --async command', () => {
     expect(output).to.include('flow version job report');
     expect(output).to.include(`--job-id ${jobId}`);
     expect(output).to.include('--target-org async-unit@example.invalid');
-    expect(output).to.include('--api-version 67.0');
+    expect(output).not.to.include('--api-version');
     expect(output).not.to.include('Status: Complete');
     expect(output).not.to.include('Remaining versions');
     expect(logToStderr.called || stderrWrite.called).to.equal(false);

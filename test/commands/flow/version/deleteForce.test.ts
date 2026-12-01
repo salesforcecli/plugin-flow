@@ -458,7 +458,8 @@ describe('flow version delete --force command', () => {
     expect(log.lastCall.args[0])
       .to.include('Job ID: 08P000000000001')
       .and.include('Submission status: QUEUED')
-      .and.include('flow version job report');
+      .and.include(`flow version job report --target-org poc@example.com --job-id ${result.jobId}`)
+      .and.not.include('--api-version');
     expect(log.lastCall.args[0]).not.to.include('Outcome: DELETED');
     expect(JSON.stringify(report)).not.to.include('abandonedInterviewCount').and.not.to.include('confirmationToken');
   });

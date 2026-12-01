@@ -443,12 +443,7 @@ export default class FlowVersionPrune extends SfCommand<FlowVersionPruneCommandR
         if (report.outcome === 'queued' && report.jobId !== null) {
           this.log(messages.getMessage('asyncQueued', [text(report.jobId)]));
           this.log(
-            messages.getMessage('asyncReportCommand', [
-              this.config.bin,
-              text(report.targetOrg),
-              text(report.apiVersion),
-              text(report.jobId),
-            ])
+            messages.getMessage('asyncReportCommand', [this.config.bin, text(report.targetOrg), text(report.jobId)])
           );
           return projectAsyncPruneCommandResult(report, preview);
         }

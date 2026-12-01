@@ -156,7 +156,7 @@ Force deletion is already queued or running. Job ID: %s. No additional job was q
 
 # forceJobReportCommand
 
-Check job status with: %s flow version job report --target-org %s --api-version %s --job-id %s
+Check job status with: %s flow version job report --target-org %s --job-id %s
 
 # forceYesIgnored
 
@@ -196,7 +196,7 @@ Deletion job queued. Job ID: %s. The job continues server-side after this CLI cl
 
 # asyncReportCommand
 
-Check job status with: %s flow version job report --target-org %s --api-version %s --job-id %s
+Check job status with: %s flow version job report --target-org %s --job-id %s
 
 # asyncPreviewNotice
 

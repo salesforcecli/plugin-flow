@@ -433,7 +433,6 @@ export default class FlowVersionDelete extends SfCommand<FlowVersionDeleteComman
             messages.getMessage('asyncReportCommand', [
               this.config.bin,
               terminalText(report.targetOrg),
-              terminalText(report.apiVersion),
               terminalText(report.jobId),
             ])
           );
