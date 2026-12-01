@@ -8,11 +8,13 @@ Delete old inactive versions of one Flow. The command keeps the Active version, 
 
 The API version is selected automatically from your Salesforce CLI configuration or the org's latest supported version. Use --api-version only when you need to override that selection.
 
-The command reads the complete unfiltered Core list before applying retention. Only old, unprotected versions that the list marks deletable are sent to the existing deletion-assessment endpoint. Versions already blocked by the list, and versions whose eligibility could not be read, remain visible and are not promoted by a later passing assessment. Each version is handled independently. A blocked version remains in the org and does not prevent eligible versions from being deleted.
+The command reads the complete unfiltered Core list before applying retention. Preview uses the list response without a separate deletion-assessment call. Only old, unprotected versions that the list marks deletable are candidates. Versions already blocked by the list, and versions whose eligibility could not be read, remain visible. After confirmation, Core checks deletion restrictions again during execution. Each version is handled independently. A blocked version remains in the org and does not prevent eligible versions from being deleted.
 
 By default, an interactive invocation shows the preview and asks for confirmation. Deleted versions cannot be restored. To skip the confirmation, use --no-prompt (or -p). With --json, or without interactive input and output terminals, the command shows only the preview unless --no-prompt is supplied. An explicit --dry-run always prevents deletion, even with approval flags. Confirmation defaults to no and allows 60 seconds.
 
 Execution preserves the exact approved version IDs. Before deletion, the CLI re-reads the complete Flow catalog and checks identity, protections and Last Modified Date again. It can remove versions from the approved selection, but cannot add or substitute a version. Core performs its final per-version checks during deletion. An unconfirmed deletion outcome stops further mutations. The CLI reads the list again after execution to report the actual remaining version count; if that read fails, acknowledged deletion results are preserved and the count is unavailable.
+
+Synchronous prune supports up to 500 cleanup candidates in one request. Larger selections are rejected before confirmation. Use --async or adjust the retention rule for a larger selection; the async server policy is described below.
 
 JSON uses the standard sf envelope with per-version results, summary, blockingReasons and the retention rule. A completed preview exits 0, even with blocked versions. Success exits 0, failure or cancellation exits 1, invalid usage exits 2, partial success exits 68, and confirmation timeout exits 69.
 
@@ -103,6 +105,14 @@ Use --flow with the Flow API name.
 # error.invalidRetentionPolicy.actions
 
 Use --keep-latest with an integer of at least 1 and --older-than with a duration such as 90d.
+
+# error.tooManyCandidates
+
+This prune selection contains %s candidates; synchronous prune supports at most %s. No deletion was requested.
+
+# error.tooManyCandidates.actions
+
+Use --async or adjust --keep-latest and --older-than to reduce the selection. The async job uses its own server retention policy.
 
 # confirmPrune
 

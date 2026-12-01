@@ -49,7 +49,7 @@ export type FlowVersionListResultFlow = {
   flow: string;
   versionCount: number | null;
   versionLimit: number;
-  /** Unavailable if the catalog or any version's eligibility could not be assessed. */
+  /** Unavailable if this Flow's versions are incomplete or any eligibility could not be assessed. */
   deletableCount: number | null;
   versions?: FlowVersionListResultVersion[];
 };
@@ -106,8 +106,9 @@ export const projectVersionList = (
   const cutoff =
     options.olderThanDays === undefined ? null : (options.now ?? Date.now()) - options.olderThanDays * 86_400_000;
   const flows = report.flows.map((flow): FlowVersionListResultFlow => {
+    // Org filters can omit other Flows; catalogComplete also confirms recovery from earlier truncation.
     const complete =
-      report.catalogComplete &&
+      (report.catalogComplete || !report.listTruncated) &&
       flow.versionCount === flow.versions.length &&
       !flow.versions.some((version) => version.outcome === 'ERROR');
     const versions = flow.versions

@@ -247,6 +247,63 @@ describe('flow version list command', () => {
     expect(FlowVersionList.flags.status.hidden).to.equal(true);
     expect(FlowVersionList.flags['min-percent'].hidden).to.equal(true);
   });
+  for (const json of [false, true]) {
+    it(`shows complete utilization-filtered Flow counts in ${json ? 'JSON' : 'console'} output`, async () => {
+      list.restore();
+      native = true;
+      const version = report.flows[0].versions[0];
+      request.resolves({
+        contractVersion: '1',
+        versionLimit: 3,
+        returnedVersionCount: 3,
+        candidateVersionCount: 3,
+        listTruncated: false,
+        nextOffset: null,
+        flows: [
+          {
+            ...report.flows[0],
+            versionCount: 3,
+            limitPercent: 100,
+            versions: [
+              { ...version, versionId: '301000000000001AAA', versionNumber: 1 },
+              { ...version, versionId: '301000000000002AAA', versionNumber: 2 },
+              {
+                ...version,
+                versionId: '301000000000003AAA',
+                versionNumber: 3,
+                status: 'Active',
+                outcome: 'BLOCKED',
+                deletable: false,
+                reasonCode: 'ACTIVE_VERSION',
+                message: 'Active versions cannot be deleted.',
+              },
+            ],
+          },
+        ],
+      });
+      const result = await FlowVersionList.run([
+        '-o',
+        'source',
+        '--all',
+        '--min-percent',
+        '80',
+        ...(json ? ['--json'] : []),
+      ]);
+      expect(result.flows).to.deep.equal([
+        { flow: 'Invoice_Approval', versionCount: 3, versionLimit: 3, deletableCount: 2 },
+      ]);
+      expect(request.calledOnce).to.equal(true);
+      expect(JSON.parse((request.firstCall.args[0] as { body: string }).body)).to.include({ minLimitPercent: 80 });
+      expect(warn.called).to.equal(false);
+      expect(process.exitCode).to.equal(0);
+      if (json) {
+        expect(log.called).to.equal(false);
+        expect(logJson.firstCall.args[0]).to.deep.include({ status: 0, result });
+      } else {
+        expect(stripVTControlCharacters(String(log.firstCall.args[0]))).not.to.include('Unavailable');
+      }
+    });
+  }
   it('filters --deletable using the actual PASS verdict rather than counts or status', async () => {
     blocked(report);
     const result = await FlowVersionList.run([...args, '--deletable', '--json']);

@@ -20,6 +20,7 @@ import {
   ConnectFlowVersionListClient,
   ConnectFlowVersionDeleteClient,
   ConnectFlowVersionPruneJobClient,
+  FLOW_VERSION_DELETE_MAX_TARGETS,
   FlowVersionError,
   type FlowVersionDeleteResult,
 } from '@salesforce/flow-node';
@@ -331,6 +332,9 @@ export default class FlowVersionPrune extends SfCommand<FlowVersionPruneCommandR
       new ConnectFlowVersionDeleteClient(connection)
     );
     const plan = await service.plan({ flowName: flags.flow! }, policy).catch(sdkError);
+    const count = plan.flows.flatMap((flow) => flow.versions).filter((row) => row.disposition === 'CANDIDATE').length;
+    if (count > FLOW_VERSION_DELETE_MAX_TARGETS)
+      throw messages.createError('error.tooManyCandidates', [count, FLOW_VERSION_DELETE_MAX_TARGETS], [], 2);
     const report: FlowVersionPruneCommandReport = {
       contractVersion: '1',
       mode: 'RETENTION',
@@ -351,7 +355,6 @@ export default class FlowVersionPrune extends SfCommand<FlowVersionPruneCommandR
     };
     if (report.dryRun) return finish();
 
-    const count = plan.flows.flatMap((flow) => flow.versions).filter((row) => row.disposition === 'CANDIDATE').length;
     if (!approved && count > 0) {
       this.log(formatSynchronousVersionPruneReport(report));
       let confirmed: boolean;

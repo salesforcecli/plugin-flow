@@ -21,6 +21,7 @@ import {
   ConnectFlowVersionDeleteClient,
   ConnectFlowVersionJobClient,
   FlowVersionError,
+  parseFlowVersionSelection,
   type FlowVersionDeleteExecutionReport,
   type FlowVersionDeletePlan,
 } from '@salesforce/flow-node';
@@ -293,6 +294,11 @@ export default class FlowVersionDelete extends SfCommand<FlowVersionDeleteComman
       });
       process.exitCode = mutationExitCode(projectForceReport(internalReport));
       return projectForceCommandResult(internalReport);
+    }
+    try {
+      parseFlowVersionSelection(flags.versions.join(','));
+    } catch (error) {
+      sdkError(error);
     }
     const canPrompt = !json && process.stdin.isTTY === true && process.stdout.isTTY === true;
     const dryRun = flags['dry-run'] || (!approved && !canPrompt);

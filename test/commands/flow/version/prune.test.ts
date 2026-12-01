@@ -219,7 +219,25 @@ describe('flow version prune command', () => {
     expect(planStub.firstCall.args).to.deep.equal([{ flowName: 'Invoice' }, { keepLatest: 7, olderThanDays: 45 }]);
   });
 
-  it('uses the complete C1 catalog before protecting latest versions without obsolete rollback protection', async () => {
+  for (const approval of [[], ['--dry-run'], ['--no-prompt', '--json']]) {
+    it(`rejects oversized synchronous cleanup before confirmation or deletion: ${
+      approval.join(' ') || 'interactive'
+    }`, async () => {
+      interactive(true);
+      const base = plan.flows[0].versions[0];
+      plan.flows[0].versions = Array.from({ length: 501 }, (_, index) => ({
+        ...base,
+        versionId: `301${String(index + 1).padStart(12, '0')}AAA`,
+        versionNumber: index + 1,
+      }));
+      const failure = await error([...args, ...approval]);
+      expect(failure.exitCode).to.equal(2);
+      expect(failure.message).to.include('501').and.to.include('500');
+      expect(confirm.called || execute.called).to.equal(false);
+    });
+  }
+
+  it('previews from every C1 page without an assessment or mutation request', async () => {
     planStub.restore();
     const base = fixture().flows[0].versions[0];
     const makeRow = (n: number, status: string, changed: string | null): object => {
@@ -255,44 +273,22 @@ describe('flow version prune command', () => {
     request
       .onSecondCall()
       .resolves(page([makeRow(3, 'Obsolete', '2026-03-01T00:00:00Z'), makeRow(4, 'Draft', null)], null));
-    request.onThirdCall().callsFake((req: { body: string }) => ({
-      contractVersion: '1',
-      results: (JSON.parse(req.body) as { targets: Array<{ versionId: string }> }).targets.map((target) => ({
-        versionId: target.versionId,
-        outcome: 'PASS',
-        reasonCode: null,
-        message: null,
-        evidence: [],
-      })),
-    }));
     getConnection.returns({
       getApiVersion: () => '67.0',
       getAuthInfoFields: () => ({ orgId: '00D000000000001EAA' }),
       request,
     });
     const result = await runSyncPrune([...args, '--keep-latest', '1', '--older-than', '0d', '--json']);
-    expect(request.callCount).to.equal(3);
+    expect(request.callCount).to.equal(2);
     expect(result.results.map((item) => item.action)).to.deep.equal(['delete', 'delete', 'delete', 'keep']);
     expect(result.summary).to.include({ kept: 1, succeeded: 0 });
-    for (const call of request.getCalls().slice(0, 2)) {
+    for (const call of request.getCalls()) {
       const req = call.args[0] as { method: string; url: string; body: string };
       const body = JSON.parse(req.body) as Record<string, unknown>;
       expect(req).to.include({ method: 'POST', url: '/connect/interaction/flow-versions/list' });
       expect(body).not.to.have.any.keys('status', 'olderThanDays', 'deletable');
     }
     expect(JSON.parse((request.secondCall.args[0] as { body: string }).body)).to.include({ offset: 100 });
-    expect(request.thirdCall.args[0]).to.include({
-      method: 'POST',
-      url: '/connect/interaction/flow-versions/deletion-assessment',
-    });
-    expect(JSON.parse((request.thirdCall.args[0] as { body: string }).body)).to.deep.equal({
-      contractVersion: '1',
-      targets: [
-        { versionId: '301000000000001AAA' },
-        { versionId: '301000000000002AAA' },
-        { versionId: '301000000000003AAA' },
-      ],
-    });
     expect(execute.called || confirm.called).to.equal(false);
     expect(validateReport(result), JSON.stringify(validateReport.errors)).to.equal(true);
   });

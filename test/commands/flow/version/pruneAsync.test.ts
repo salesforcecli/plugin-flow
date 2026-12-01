@@ -20,6 +20,7 @@ import { expect } from 'chai';
 import sinon from 'sinon';
 import { Org } from '@salesforce/core';
 import {
+  ConnectFlowVersionDeleteClient,
   ConnectFlowVersionListClient,
   ConnectFlowVersionPruneJobClient,
   FlowVersionError,
@@ -199,6 +200,57 @@ describe('flow version prune --async command', () => {
       expect(process.exitCode).to.equal(0);
     });
   }
+
+  it('uses list eligibility without assessment or submission for an async dry run', async () => {
+    plan.restore();
+    const catalog = inventory();
+    const retained = retentionFixture({ flowName: 'Invoice' }, { keepLatest: 2, olderThanDays: 0 });
+    const versions = retained.flows[0].versions;
+    Object.assign(versions[0], {
+      outcome: 'BLOCKED',
+      deletable: false,
+      reasonCode: 'HAS_INTERVIEWS',
+      message: 'Saved interviews remain.',
+      pausedInterviewCount: 1,
+    });
+    Object.assign(versions[1], {
+      outcome: 'ERROR',
+      deletable: false,
+      reasonCode: 'OPERATIONAL',
+      pausedInterviewCount: null,
+      failedInterviewCount: null,
+    });
+    list.resolves({
+      ...catalog,
+      returnedVersionCount: 6,
+      candidateVersionCount: 6,
+      flows: retained.flows,
+    });
+    sandbox.stub(ConnectFlowVersionDeleteClient.prototype, 'getOrgId').returns(catalog.orgId);
+    const assess = sandbox
+      .stub(ConnectFlowVersionDeleteClient.prototype, 'assessVersions')
+      .rejects(new Error('Prune preview must not call deletion-assessment.'));
+    const report = await runAsync([
+      ...args,
+      '--keep-latest',
+      '2',
+      '--older-than',
+      '0d',
+      '--dry-run',
+      '--no-prompt',
+      '--json',
+    ]);
+    expect(list.calledOnceWithExactly({ flowName: 'Invoice' })).to.equal(true);
+    expect(report.summary).to.deep.equal({ succeeded: 0, blocked: 1, failed: 1, unconfirmed: 0, kept: 2 });
+    expect(
+      report.results.filter((row) => row.action === 'delete' && !row.error).map((row) => row.versionNumber)
+    ).to.deep.equal([3, 4]);
+    expect(report.results[0].blockingReasons?.[0].code).to.equal('INTERVIEWS');
+    expect(report.results[1].error).to.equal('OPERATIONAL');
+    expect(report).to.include({ dryRun: true, confirmed: false, outcome: 'previewed', jobId: null });
+    expect(assess.called || submit.called || operation.called || execute.called || confirm.called).to.equal(false);
+    expect(validateReport(report), JSON.stringify(validateReport.errors)).to.equal(true);
+  });
 
   it('uses the same public preview fields for synchronous and asynchronous dry runs', async () => {
     const synchronous = await FlowVersionPrune.run([

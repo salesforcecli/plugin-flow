@@ -622,11 +622,11 @@ DESCRIPTION
   The API version is selected automatically from your Salesforce CLI configuration or the org's latest supported
   version. Use --api-version only when you need to override that selection.
 
-  The command reads the complete unfiltered Core list before applying retention. Only old, unprotected versions that the
-  list marks deletable are sent to the existing deletion-assessment endpoint. Versions already blocked by the list, and
-  versions whose eligibility could not be read, remain visible and are not promoted by a later passing assessment. Each
-  version is handled independently. A blocked version remains in the org and does not prevent eligible versions from
-  being deleted.
+  The command reads the complete unfiltered Core list before applying retention. Preview uses the list response without
+  a separate deletion-assessment call. Only old, unprotected versions that the list marks deletable are candidates.
+  Versions already blocked by the list, and versions whose eligibility could not be read, remain visible. After
+  confirmation, Core checks deletion restrictions again during execution. Each version is handled independently. A
+  blocked version remains in the org and does not prevent eligible versions from being deleted.
 
   By default, an interactive invocation shows the preview and asks for confirmation. Deleted versions cannot be
   restored. To skip the confirmation, use --no-prompt (or -p). With --json, or without interactive input and output
@@ -638,6 +638,10 @@ DESCRIPTION
   cannot add or substitute a version. Core performs its final per-version checks during deletion. An unconfirmed
   deletion outcome stops further mutations. The CLI reads the list again after execution to report the actual remaining
   version count; if that read fails, acknowledged deletion results are preserved and the count is unavailable.
+
+  Synchronous prune supports up to 500 cleanup candidates in one request. Larger selections are rejected before
+  confirmation. Use --async or adjust the retention rule for a larger selection; the async server policy is described
+  below.
 
   JSON uses the standard sf envelope with per-version results, summary, blockingReasons and the retention rule. A
   completed preview exits 0, even with blocked versions. Success exits 0, failure or cancellation exits 1, invalid usage

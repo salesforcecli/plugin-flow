@@ -536,6 +536,19 @@ describe('flow version delete command', () => {
     });
   }
 
+  for (const selection of [['1-201'], ['1-200', '201']]) {
+    it(`rejects more than 200 joined versions before reading or submitting: ${selection.join(',')}`, async () => {
+      const commandArgs = ['--target-org', 'source', '--flow', 'Invoice_Approval'];
+      for (const versions of selection) commandArgs.push('--versions', versions);
+      const error = await expectError([...commandArgs, '--async', '--no-prompt', '--json']);
+      expect((error as SfError).name).to.equal('SELECTION_TOO_LARGE');
+      expect((error as SfError).exitCode).to.equal(2);
+      expect(getConnection.called || planStub.called || confirm.called || execute.called || submit.called).to.equal(
+        false
+      );
+    });
+  }
+
   it('maps a malformed list response to runtime error 1', async () => {
     planStub.rejects(new FlowVersionError('INVALID_INVENTORY', 'Malformed catalog.'));
     const error = await expectError([...args, '--no-prompt']);
@@ -587,18 +600,22 @@ describe('flow version delete command', () => {
 
     for (const value of ['flow', 'versions', 'target-org']) {
       it(`preserves ${value} as a value in bare pairs`, async () => {
-        await runNormal(['target-org', value, 'flow', value, 'versions', value, '--dry-run']);
+        const error = await expectError(['target-org', value, 'flow', value, 'versions', value, '--dry-run']);
 
         expect(createOrg.calledWithExactly({ aliasOrUsername: value })).to.equal(true);
-        expect(planStub.calledOnceWith({ flowName: value, versions: value, namespace: undefined })).to.equal(true);
+        expect((error as SfError).name).to.equal('INVALID_SELECTION');
+        expect((error as SfError).exitCode).to.equal(2);
+        expect(planStub.called || getConnection.called).to.equal(false);
         expect(submit.called || wait.called || execute.called).to.equal(false);
       });
 
       it(`preserves ${value} as a standard flag value beside bare pairs`, async () => {
-        await runNormal(['--target-org', value, '--flow', value, 'versions', value, '--dry-run']);
+        const error = await expectError(['--target-org', value, '--flow', value, 'versions', value, '--dry-run']);
 
         expect(createOrg.calledWithExactly({ aliasOrUsername: value })).to.equal(true);
-        expect(planStub.calledOnceWith({ flowName: value, versions: value, namespace: undefined })).to.equal(true);
+        expect((error as SfError).name).to.equal('INVALID_SELECTION');
+        expect((error as SfError).exitCode).to.equal(2);
+        expect(planStub.called || getConnection.called).to.equal(false);
         expect(submit.called || wait.called || execute.called).to.equal(false);
       });
     }
@@ -623,12 +640,12 @@ describe('flow version delete command', () => {
     }
 
     it('preserves key-like values consumed by short flags and the standard versions flag', async () => {
-      await runNormal(['-o', 'flow', '-f', 'versions', '--versions', 'target-org', '--dry-run']);
+      const error = await expectError(['-o', 'flow', '-f', 'versions', '--versions', 'target-org', '--dry-run']);
 
       expect(createOrg.calledWithExactly({ aliasOrUsername: 'flow' })).to.equal(true);
-      expect(planStub.calledOnceWith({ flowName: 'versions', versions: 'target-org', namespace: undefined })).to.equal(
-        true
-      );
+      expect((error as SfError).name).to.equal('INVALID_SELECTION');
+      expect((error as SfError).exitCode).to.equal(2);
+      expect(planStub.called || getConnection.called).to.equal(false);
       expect(submit.called || wait.called || execute.called).to.equal(false);
     });
 

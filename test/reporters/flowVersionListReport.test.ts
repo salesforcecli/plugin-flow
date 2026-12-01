@@ -162,6 +162,68 @@ describe('approved C1 customer projection', () => {
       ],
     });
   });
+  it('counts a complete utilization-filtered Flow independently of the org catalog', () => {
+    const raw = fixture();
+    raw.catalogComplete = false;
+    raw.filters.minPercent = 80;
+    Object.assign(raw.flows[0].versions[0], {
+      outcome: 'BLOCKED',
+      deletable: false,
+      reasonCode: 'ACTIVE_VERSION',
+      message: 'Active.',
+    });
+    raw.flows.push({
+      ...structuredClone(raw.flows[0]),
+      apiName: 'Partial_Flow',
+      definitionId: '300000000000002AAA',
+      versionCount: 4,
+    });
+
+    const summary = projectVersionList(raw);
+    expect(summary.flows.find((flow) => flow.flow === 'Invoice')!.deletableCount).to.equal(2);
+    expect(summary.flows.find((flow) => flow.flow === 'Partial_Flow')!.deletableCount).to.equal(null);
+    const detail = projectVersionList(raw, { flowName: 'Invoice' });
+    expect(detail.flows.find((flow) => flow.flow === 'Invoice')!.deletableCount).to.equal(2);
+    expect(raw.catalogComplete).to.equal(false);
+  });
+  it('preserves a zero deletable count in a complete filtered Flow', () => {
+    const raw = fixture();
+    raw.catalogComplete = false;
+    raw.filters.minPercent = 80;
+    for (const row of raw.flows[0].versions)
+      Object.assign(row, {
+        outcome: 'BLOCKED',
+        deletable: false,
+        reasonCode: 'PACKAGED_VERSION',
+        message: 'Packaged.',
+      });
+    expect(projectVersionList(raw).flows[0].deletableCount).to.equal(0);
+  });
+  for (const versionCount of [null, 4]) {
+    it(`leaves a filtered Flow count unavailable when versionCount is ${String(versionCount)}`, () => {
+      const raw = fixture();
+      raw.catalogComplete = false;
+      raw.filters.minPercent = 80;
+      raw.flows[0].versionCount = versionCount;
+      expect(projectVersionList(raw).flows[0].deletableCount).to.equal(null);
+    });
+  }
+  it('does not certify a filtered Flow count when one version eligibility failed', () => {
+    const raw = fixture();
+    raw.catalogComplete = false;
+    raw.filters.minPercent = 80;
+    Object.assign(raw.flows[0].versions[0], {
+      outcome: 'ERROR',
+      deletable: false,
+      reasonCode: 'OPERATIONAL',
+      message: null,
+      pausedInterviewCount: null,
+      failedInterviewCount: null,
+      autosavedInterviewCount: null,
+      savedInterviewCount: null,
+    });
+    expect(projectVersionList(raw).flows[0].deletableCount).to.equal(null);
+  });
   it('sorts detailed versions newest first without mutating SDK facts', () => {
     const raw = fixture();
     const original = structuredClone(raw);
@@ -256,15 +318,17 @@ describe('approved C1 customer projection', () => {
     });
     expect(projectVersionList(raw).flows[0].deletableCount).to.equal(2);
   });
-  it('leaves totals unavailable for incomplete catalogs or assessment errors', () => {
+  it('leaves totals unavailable for unrecovered truncation or assessment errors', () => {
     const raw = fixture();
     raw.listTruncated = true;
     raw.catalogComplete = false;
     expect(projectVersionList(raw).flows[0].deletableCount).to.equal(null);
     raw.listTruncated = false;
     raw.catalogComplete = false;
+    raw.flows[0].versionCount = 4;
     expect(projectVersionList(raw).flows[0].deletableCount).to.equal(null);
     raw.catalogComplete = true;
+    raw.flows[0].versionCount = raw.flows[0].versions.length;
     Object.assign(raw.flows[0].versions[0], {
       outcome: 'ERROR',
       deletable: false,

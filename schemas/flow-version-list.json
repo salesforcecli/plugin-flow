@@ -29,7 +29,7 @@
         },
         "deletableCount": {
           "type": ["number", "null"],
-          "description": "Unavailable if the catalog or any version's eligibility could not be assessed."
+          "description": "Unavailable if this Flow's versions are incomplete or any eligibility could not be assessed."
         },
         "versions": {
           "type": "array",

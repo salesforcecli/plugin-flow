@@ -17,7 +17,6 @@
 import {
   FlowVersionDeleteService,
   FlowVersionError,
-  validateFlowVersionDeletePreviews,
   type ConnectFlowVersionListReport,
   type ConnectFlowVersionListFlow,
   type ConnectFlowVersionListVersion,
@@ -119,7 +118,7 @@ export const retentionPolicy = (keepLatest: number, olderThan: string): Retentio
   return { keepLatest, olderThanDays };
 };
 
-/** Classifies retention protections and Last Modified Date age; delete assessment supplies eligibility separately. */
+/** Classifies retention protections and Last Modified Date age using eligibility from the list response. */
 export const classifyRetentionFlow = (
   flow: ConnectFlowVersionListFlow,
   policy: RetentionPolicy,
@@ -198,7 +197,7 @@ export const classifyRetentionFlow = (
             ),
           ],
         };
-      if (!legacyRollbackProtection && row.outcome !== 'PASS') {
+      if (row.outcome !== 'PASS') {
         const code = row.reasonCode ?? 'LIST_ELIGIBILITY_UNAVAILABLE';
         return {
           ...row,
@@ -212,7 +211,7 @@ export const classifyRetentionFlow = (
         reasons: [
           reason(
             'RETENTION_CANDIDATE',
-            'Inactive, outside the protected versions, and older than the Last Modified Date cutoff; delete assessment is required.'
+            'Inactive, outside the protected versions, older than the Last Modified Date cutoff, and marked deletable by Core. Core checks deletion restrictions again during execution.'
           ),
         ],
       };
@@ -323,51 +322,9 @@ export class FlowVersionRetentionService {
     const selectedPolicy = retentionPolicy(policy.keepLatest, `${policy.olderThanDays}d`);
     const legacyRollbackProtection = options.legacyRollbackProtection === true;
     const catalog = await this.catalog(scope);
-    const flows: RetentionFlow[] = [];
-    for (const flow of catalog.flows) {
-      const classified = classifyRetentionFlow(flow, selectedPolicy, catalog.generatedAt, legacyRollbackProtection);
-      const candidates = classified.versions.filter((row) => row.disposition === 'CANDIDATE');
-      if (candidates.length > 0) {
-        const targets = candidates.map((row) => ({
-          versionId: row.versionId,
-          expectedDefinitionId: flow.definitionId,
-        }));
-        try {
-          this.assertOrg(catalog.orgId);
-          // eslint-disable-next-line no-await-in-loop -- One independently assessed batch per Flow, never a mutation.
-          const response = await this.deleteClient.assessVersions(targets);
-          this.assertOrg(catalog.orgId);
-          const assessments = validateFlowVersionDeletePreviews(response, targets);
-          for (const [index, row] of candidates.entries()) {
-            const assessment = assessments[index];
-            row.assessment = assessment;
-            if (assessment.outcome === 'PASS') {
-              row.reasons = [
-                reason(
-                  'RETENTION_CANDIDATE',
-                  'Inactive, outside the protected versions, older than the Last Modified Date cutoff, and passed delete preview.'
-                ),
-              ];
-              continue;
-            }
-            row.disposition = assessment.outcome === 'BLOCKED' ? 'BLOCKED' : 'ERROR';
-            row.reasons = [reason(assessment.reasonCode!, assessment.message ?? assessment.reasonCode!)];
-          }
-        } catch (error) {
-          this.assertOrg(catalog.orgId);
-          const detail =
-            error instanceof FlowVersionError
-              ? reason(error.code, error.message)
-              : reason('RETENTION_ASSESSMENT_FAILED', 'Delete preview could not be completed for this Flow.');
-          for (const row of candidates) {
-            row.disposition = 'ERROR';
-            row.assessment = null;
-            row.reasons = [{ ...detail }];
-          }
-        }
-      }
-      flows.push(classified);
-    }
+    const flows = catalog.flows.map((flow) =>
+      classifyRetentionFlow(flow, selectedPolicy, catalog.generatedAt, legacyRollbackProtection)
+    );
     const plan: RetentionPlan = {
       orgId: catalog.orgId,
       generatedAt: catalog.generatedAt,

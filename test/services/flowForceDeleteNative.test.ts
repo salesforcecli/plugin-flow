@@ -183,10 +183,10 @@ describe('C6 force deletion through the installed authenticated Connection', () 
     });
   }
 
-  it('preserves native 401 refresh, original authenticated state and final acknowledgement', async () => {
+  it('preserves native 401 refresh for read-only preview and the original authenticated state', async () => {
     const f = await setup([
       { statusCode: 401, body: JSON.stringify([{ errorCode: 'INVALID_SESSION_ID', message: 'Expired.' }]) },
-      { statusCode: 201, body: JSON.stringify(operation) },
+      { statusCode: 201, body: JSON.stringify(preview) },
     ]);
     const refresh = sandbox.stub().callsFake(async (): Promise<void> => {
       f.connection.accessToken = 'unit-only-refreshed-session';
@@ -194,7 +194,7 @@ describe('C6 force deletion through the installed authenticated Connection', () 
     Object.assign(f.connection, {
       _refreshDelegate: { isRefreshing: () => false, refresh, waitRefresh: async () => undefined },
     });
-    await f.adapter.executeVersion({ versionId });
+    expect(await f.adapter.previewVersion({ versionId })).to.deep.equal(preview);
     expect(refresh.calledOnce).to.equal(true);
     expect(f.request.callCount).to.equal(2);
     expect((f.request.secondCall.args[0] as NativeRequest).headers?.Authorization).to.equal(
@@ -206,7 +206,7 @@ describe('C6 force deletion through the installed authenticated Connection', () 
       expect((call.args[1] as { retry: unknown }).retry).to.deep.equal({ methods: [], maxRetries: 0 });
   });
 
-  it('does not mistake a lost refreshed response for the preceding conclusive 401', async () => {
+  it('blocks native force-delete resubmission after session refresh and preserves the first status', async () => {
     const f = await setup([
       { statusCode: 401, body: JSON.stringify([{ errorCode: 'INVALID_SESSION_ID', message: 'Expired.' }]) },
       new Error(`Connection lost ${privateDetail}`),
@@ -219,10 +219,16 @@ describe('C6 force deletion through the installed authenticated Connection', () 
       },
     });
     const error = await caught(f.adapter.executeVersion({ versionId }));
-    expect(error.statusCode).to.equal(null);
+    expect(error.code).to.equal('FORCE_DELETE_RESUBMISSION_BLOCKED');
+    expect(error.statusCode).to.equal(401);
     expect(error.outcomeConfirmed).to.equal(false);
+    expect(error.requestSent).to.equal(true);
     expect(error.message).not.to.include(privateDetail);
-    expect(f.request.callCount).to.equal(2);
+    expect(f.request.calledOnce).to.equal(true);
+    expect(JSON.parse((f.request.firstCall.args[0] as NativeRequest).body ?? '')).to.deep.equal({
+      flowVersionId: versionId,
+      dryRun: false,
+    });
     expect(f.debug.called).to.equal(false);
   });
 
