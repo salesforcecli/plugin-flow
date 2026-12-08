@@ -38,6 +38,6 @@ export const publicBlockingReason = (
   return {
     code: customerCode,
     ...(message === null ? {} : { message }),
-    ...(customerCode === 'INTERVIEWS' || knownCount !== null ? { count: knownCount } : {}),
+    ...(customerCode === 'INTERVIEWS' ? { count: knownCount } : {}),
   };
 };

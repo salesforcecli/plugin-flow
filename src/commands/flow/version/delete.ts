@@ -28,6 +28,7 @@ import {
 import { Flags, SfCommand } from '@salesforce/sf-plugins-core';
 import { ConfirmationPrompt } from '../../../ux/confirmation.js';
 import { ConfirmationTimeoutError } from '../../../ux/confirmationTimeout.js';
+import { terminalMessage } from '../../../ux/flowVersionText.js';
 import {
   projectNormalReport,
   projectForceReport,
@@ -125,10 +126,15 @@ const normalizeVersionDeleteArgv = (argv: string[], flags: Record<string, Argume
 const terminalText = (value: unknown): string =>
   stripVTControlCharacters(String(value)).replace(/[\p{Cc}\p{Cf}]/gu, ' ');
 
-const sdkError = (error: unknown): never => {
+const sdkError = (error: unknown, json: boolean): never => {
   if (error instanceof FlowVersionError) {
     const usageCodes = new Set(['INVALID_IDENTIFIER', 'INVALID_SELECTION', 'SELECTION_TOO_LARGE']);
-    throw new SfError(error.message, error.code, undefined, usageCodes.has(error.code) ? 2 : 1);
+    throw new SfError(
+      json ? error.message : terminalMessage(error.message),
+      error.code,
+      undefined,
+      usageCodes.has(error.code) ? 2 : 1
+    );
   }
   throw error;
 };
@@ -138,9 +144,11 @@ const formattedFlowName = (plan: FlowVersionDeletePlan): string =>
 
 const detail = (code: string | null, message: string | null, count: number | null = null): string => {
   const reason = publicBlockingReason(code, message, count);
-  if (!reason) return message === null ? '' : terminalText(message);
+  if (!reason) return message === null ? '' : terminalMessage(message);
   const countText = reason.count == null ? '' : ` (${reason.count})`;
-  return terminalText(`${reason.code}${countText}${message && message !== code ? `: ${message}` : ''}`);
+  return `${terminalText(reason.code)}${countText}${
+    message && message !== code ? `: ${terminalMessage(message)}` : ''
+  }`;
 };
 
 type DisplayRow = { version: number; result: string; detail: string };
@@ -164,7 +172,7 @@ export const formatVersionDeleteReport = (report: FlowVersionDeleteCommandReport
         const code = reason && 'reasonCode' in reason ? reason.reasonCode : reason?.code ?? null;
         const message = reason?.message ?? null;
         if (target.state === 'UNKNOWN')
-          return { version: target.versionNumber, result: 'UNCONFIRMED', detail: message ?? '' };
+          return { version: target.versionNumber, result: 'UNCONFIRMED', detail: terminalMessage(message ?? '') };
         if (core?.outcome === 'DELETED')
           return { version: target.versionNumber, result: 'DELETED', detail: detail(core.reasonCode, core.message) };
         if (core?.outcome === 'BLOCKED' || target.state === 'BLOCKED')
@@ -172,12 +180,14 @@ export const formatVersionDeleteReport = (report: FlowVersionDeleteCommandReport
         return {
           version: target.versionNumber,
           result: 'FAILED',
-          detail: terminalText([code, message].filter(Boolean).join(': ') || 'Deletion failed'),
+          detail:
+            [code && terminalText(code), message && terminalMessage(message)].filter(Boolean).join(': ') ||
+            'Deletion failed',
         };
       })
     : report.plan.versions.map((target) => {
         if (target.error)
-          return { version: target.versionNumber, result: 'Would fail', detail: terminalText(target.error.message) };
+          return { version: target.versionNumber, result: 'Would fail', detail: terminalMessage(target.error.message) };
         const assessment = target.assessment;
         const listDetail = [
           `deletable: ${target.deletable ?? 'unavailable'}`,
@@ -238,7 +248,7 @@ export const formatVersionDeleteReport = (report: FlowVersionDeleteCommandReport
   }
   if (includeWarnings)
     for (const warning of report.deletion?.warnings ?? report.plan.warnings)
-      lines.push(`Warning: ${terminalText(warning)}`);
+      lines.push(`Warning: ${terminalMessage(warning)}`);
   return `\n${lines.join('\n')}\n`;
 };
 
@@ -329,7 +339,7 @@ export default class FlowVersionDelete extends SfCommand<FlowVersionDeleteComman
     try {
       parseFlowVersionSelection(flags.versions.join(','));
     } catch (error) {
-      sdkError(error);
+      sdkError(error, json);
     }
     const canPrompt = !json && process.stdin.isTTY === true && process.stdout.isTTY === true;
     const dryRun = flags['dry-run'] || (!approved && !canPrompt);
@@ -344,7 +354,7 @@ export default class FlowVersionDelete extends SfCommand<FlowVersionDeleteComman
         { flowName: flags.flow, versions: flags.versions.join(','), namespace: flags.namespace },
         { preview: false }
       )
-      .catch(sdkError);
+      .catch((error: unknown) => sdkError(error, json));
     this.spinner.stop();
     const report: FlowVersionDeleteCommandReport = {
       contractVersion: '2',
@@ -407,7 +417,7 @@ export default class FlowVersionDelete extends SfCommand<FlowVersionDeleteComman
       }
     }
     report.confirmed = resolvedCount > 0;
-    report.deletion = await service.execute(report.plan).catch(sdkError);
+    report.deletion = await service.execute(report.plan).catch((error: unknown) => sdkError(error, json));
     report.outcome = report.deletion.outcome;
     const result = finish();
     if (!json) this.log(formatVersionDeleteReport(report));

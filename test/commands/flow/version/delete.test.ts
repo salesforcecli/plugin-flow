@@ -921,6 +921,75 @@ describe('flow version delete command', () => {
     expect(plan.versions[0].savedInterviewCount).to.equal(null);
   });
 
+  for (const code of ['ACTIVE_VERSION', 'LAST_VERSION']) {
+    for (const count of [0, 7]) {
+      it(`does not display interview total ${count} beside ${code}`, () => {
+        blockTarget(plan.versions[0], code, 'This version cannot be deleted.');
+        plan.versions[0].savedInterviewCount = count;
+        const output = formatVersionDeleteReport(commandReportFixture(plan));
+        expect(output).to.include(`${code}: This version cannot be deleted.`);
+        expect(output).not.to.include(`${code} (${count})`);
+        expect(plan.versions[0].savedInterviewCount).to.equal(count);
+      });
+    }
+  }
+
+  it('decodes preview messages once without changing identities or JSON facts', () => {
+    const report = commandReportFixture(plan);
+    report.targetOrg = 'unit&amp;test@example.invalid';
+    const message = 'This version can&#39;t delete &lt;items&gt; &amp; keeps &amp;lt;literal&amp;gt;.';
+    blockTarget(plan.versions[0], 'ACTIVE_VERSION', message);
+    const before = structuredClone(report);
+    const output = formatVersionDeleteReport(report);
+    expect(output).to.include("This version can't delete <items> & keeps &lt;literal&gt;.");
+    expect(output).to.include(report.targetOrg);
+    expect(report).to.deep.equal(before);
+  });
+
+  for (const outcome of ['BLOCKED', 'ERROR'] as const) {
+    it(`decodes ${outcome} execution messages without changing the Core result`, () => {
+      const report = commandReportFixture(plan);
+      report.dryRun = false;
+      report.confirmed = true;
+      report.outcome = 'FAILED';
+      report.deletion = deletionFixture(plan);
+      const result = report.deletion.results[0];
+      result.state = outcome === 'BLOCKED' ? 'BLOCKED' : 'FAILED';
+      result.targetDeleted = false;
+      result.coreResult = {
+        versionId: result.versionId!,
+        outcome,
+        reasonCode: outcome === 'BLOCKED' ? 'ACTIVE_VERSION' : 'DELETE_ERROR',
+        message: 'This version can&#39;t be deleted.',
+        evidence: [],
+      };
+      const before = structuredClone(report);
+      expect(formatVersionDeleteReport(report)).to.include("This version can't be deleted.");
+      expect(report).to.deep.equal(before);
+    });
+  }
+
+  it('sanitizes encoded terminal controls after decoding a preview message', () => {
+    blockTarget(plan.versions[0], 'ACTIVE_VERSION', 'Before&#x1b;[31mred&#x1b;[0m&#10;after&#x202e;control');
+    const output = formatVersionDeleteReport(commandReportFixture(plan));
+    expect(output).to.include('Beforered after control');
+    for (const control of ['\u001b', '\u202e']) expect(output).not.to.include(control);
+  });
+
+  for (const json of [false, true]) {
+    for (const phase of ['planning', 'execution']) {
+      it(`${json ? 'preserves JSON' : 'decodes console'} SDK ${phase} error text`, async () => {
+        const message = 'This version can&#39;t be deleted.&#x1b;[31m&#10;';
+        const failure = new FlowVersionError('DELETE_REQUEST_FAILED', message);
+        (phase === 'planning' ? planStub : execute).rejects(failure);
+        const error = await expectError([...args, '--no-prompt', ...(json ? ['--json'] : [])]);
+        expect(error.message).to.equal(json ? message : "This version can't be deleted. ");
+        expect(failure.message).to.equal(message);
+        expect(confirm.called).to.equal(false);
+      });
+    }
+  }
+
   it('sanitizes terminal controls without changing C1 preview data', () => {
     const report = commandReportFixture(plan);
     report.targetOrg = '\u001b[31morg\u001b[0m\u202E@example.invalid';

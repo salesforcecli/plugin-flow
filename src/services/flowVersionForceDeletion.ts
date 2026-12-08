@@ -25,6 +25,7 @@ import {
 } from '@salesforce/flow-node';
 import { ForceDeleteConfirmationPrompt } from '../ux/forceDeleteConfirmation.js';
 import { ConfirmationTimeoutError } from '../ux/confirmationTimeout.js';
+import { terminalMessage } from '../ux/flowVersionText.js';
 import { mutationExitCode, projectForceReport } from '../reporters/flowVersionMutationReport.js';
 
 Messages.importMessagesDirectoryFromMetaUrl(import.meta.url);
@@ -60,7 +61,7 @@ const terminalText = (value: unknown): string =>
 const nullableText = (value: string | null): string => (value === null ? 'Not supplied' : terminalText(value));
 const blockerLines = (blockers: FlowVersionForceDeletePlan['impact']['blockers']): string[] =>
   blockers.map((blocker) => {
-    const message = blocker.message == null ? '' : `: ${terminalText(blocker.message)}`;
+    const message = blocker.message == null ? '' : `: ${terminalMessage(blocker.message)}`;
     return `  ${terminalText(blocker.code)}${message}`;
   });
 const qualifiedFlowName = (plan: FlowVersionForceDeletePlan): string =>
@@ -127,7 +128,7 @@ export const formatVersionForceDeleteReport = (
         ])
       );
     }
-    if (deletion.error) lines.push(`${terminalText(deletion.error.code)}: ${terminalText(deletion.error.message)}`);
+    if (deletion.error) lines.push(`${terminalText(deletion.error.code)}: ${terminalMessage(deletion.error.message)}`);
     if (deletion.state === 'UNKNOWN') lines.push(messages.getMessage('forceUnknown'));
   } else if (options.awaitingConfirmation) {
     lines.push('', messages.getMessage('forceAwaitingConfirmation'));
@@ -140,7 +141,7 @@ export const formatVersionForceDeleteReport = (
 const sdkError = (error: unknown): never => {
   if (error instanceof FlowVersionError) {
     const exitCode = error.code === 'INVALID_IDENTIFIER' || error.code === 'INVALID_SELECTION' ? 2 : 1;
-    throw new SfError(error.message, error.code, undefined, exitCode);
+    throw new SfError(terminalMessage(error.message), error.code, undefined, exitCode);
   }
   throw error;
 };

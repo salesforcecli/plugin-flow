@@ -284,6 +284,43 @@ describe('Flow version public report contract', () => {
     }
   });
 
+  for (const code of ['ACTIVE_VERSION', 'LAST_VERSION', 'PACKAGED_VERSION', 'HAS_WAIT_CONDITIONS']) {
+    for (const count of [0, 7]) {
+      it(`does not attach the saved-interview total ${count} to ${code}`, () => {
+        const message = 'This version can&#39;t be deleted.';
+        const input = normal([
+          target({
+            savedInterviewCount: count,
+            assessment: { versionId, outcome: 'BLOCKED', reasonCode: code, message, evidence: [] },
+          }),
+        ]);
+        const before = structuredClone(input);
+        const row = projectNormalCommandResult(input).results[0];
+        expect(publicBlockingReason(code, message, count)).to.deep.equal({ code, message });
+        expect(row.blockingReasons).to.deep.equal([{ code, message }]);
+        expect(row).to.include({ savedInterviewCount: count, reasonCode: code, message });
+        expect(input).to.deep.equal(before);
+      });
+    }
+  }
+
+  for (const count of [0, 7, null]) {
+    it(`retains the server interview total ${String(count)} and original message in JSON`, () => {
+      const message = 'This version&#39;s saved interviews block deletion.';
+      const input = normal([
+        target({
+          savedInterviewCount: count,
+          assessment: { versionId, outcome: 'BLOCKED', reasonCode: 'HAS_INTERVIEWS', message, evidence: [] },
+        }),
+      ]);
+      const before = structuredClone(input);
+      const row = projectNormalCommandResult(input).results[0];
+      expect(row.blockingReasons).to.deep.equal([{ code: 'INTERVIEWS', message, count }]);
+      expect(row.message).to.equal(message);
+      expect(input).to.deep.equal(before);
+    });
+  }
+
   it('keeps normal preview facts at the same paths after a job is queued', () => {
     const preview = projectNormalCommandResult(normal());
     const report: FlowVersionAsyncDeleteReport = {

@@ -611,8 +611,12 @@ describe('flow version delete --force command', () => {
   });
 
   it('maps SDK preview errors without confirming or executing', async () => {
-    preview.rejects(new FlowVersionError('FORCE_PREVIEW_FAILED', 'Unable to obtain a force preview.'));
-    await expectError([...args, '--dry-run'], 'Unable to obtain a force preview');
+    const message = 'Can&#39;t obtain &quot;Invoice&quot; preview.&#27;[31m&#10;';
+    const sdkFailure = new FlowVersionError('FORCE_PREVIEW_FAILED', message);
+    preview.rejects(sdkFailure);
+    const failure = await expectError([...args, '--dry-run'], 'Can\'t obtain "Invoice" preview.');
+    expect(failure.message).to.equal('Can\'t obtain "Invoice" preview. ');
+    expect(sdkFailure.message).to.equal(message);
     expect(confirm.called || execute.called || cancel.called).to.equal(false);
   });
 
@@ -659,6 +663,35 @@ describe('flow version delete --force command', () => {
     const rendered = log.firstCall.args[0] as string;
     expect(rendered).not.to.include('\u001b');
     expect(plan.impact).to.deep.equal(before);
+  });
+
+  it('decodes backend blocker prose while preserving raw preview values and other fields', async () => {
+    plan.impact.blockers = [
+      { code: 'INTERVIEW&amp;RUNNING', message: 'Can&#39;t delete &quot;Invoice&quot; &amp; Order &lt; 2&#10;' },
+    ];
+    plan.executionBlockers = plan.impact.blockers.map((blocker) => ({
+      code: blocker.code,
+      message: blocker.message ?? blocker.code,
+    }));
+    plan.impact.interviewCountsByStatus[0].status = 'Version&amp;Paused';
+    const before = structuredClone(plan);
+    await runForce([...args, '--dry-run']);
+    const rendered = log.firstCall.args[0] as string;
+    expect(rendered)
+      .to.include('INTERVIEW&amp;RUNNING: Can\'t delete "Invoice" & Order < 2 ')
+      .and.include('Version&amp;Paused: 2');
+    expect(plan).to.deep.equal(before);
+  });
+
+  it('decodes deletion error prose without changing the backend result', async () => {
+    result.state = 'FAILED';
+    result.error = { code: 'FORCE&amp;FAILED', message: 'Can&#x27;t delete &quot;Invoice&quot; &amp; Order.' };
+    const before = structuredClone(result);
+    confirm.resolves(true);
+    await runForce(args);
+    const rendered = log.lastCall.args[0] as string;
+    expect(rendered).to.include('FORCE&amp;FAILED: Can\'t delete "Invoice" & Order.');
+    expect(result).to.deep.equal(before);
   });
 
   it('rejects unexpected report fields and fake success through its JSON schema', async () => {
