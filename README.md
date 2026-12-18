@@ -6,7 +6,7 @@
 
 ## Introduction
 
-This oclif plugin provides Salesforce Flow test commands, dependency analysis, and version management. Flow tests use `@salesforce/apex-node`; version-management commands use `@salesforce/flow-node` from the [flows repository](https://github.com/forcedotcom/flows).
+Run autolaunched flows, invoke flow tests, analyze dependencies, and manage Flow versions with this plugin. Flow tests use `@salesforce/apex-node`. Flow execution and version management use `@salesforce/flow-node` from the [flows repository](https://github.com/forcedotcom/flows).
 
 See [Flow version management](FLOW_VERSION_MANAGEMENT.md) and [Flow dependency analysis](FLOW_DEPENDENCIES.md) for command examples and backend compatibility.
 
@@ -81,6 +81,7 @@ $ yarn test
 
 - [`sf flow dependencies`](#sf-flow-dependencies)
 - [`sf flow get test`](#sf-flow-get-test)
+- [`sf flow run`](#sf-flow-run)
 - [`sf flow run test`](#sf-flow-run-test)
 - [`sf flow version delete`](#sf-flow-version-delete)
 - [`sf flow version job report`](#sf-flow-version-job-report)
@@ -208,6 +209,61 @@ EXAMPLES
 ```
 
 _See code: [src/commands/flow/get/test.ts](https://github.com/salesforcecli/plugin-flow/blob/v2.0.2/src/commands/flow/get/test.ts)_
+
+## `sf flow run`
+
+Run the active version of an autolaunched flow.
+
+```
+USAGE
+  $ sf flow run -o <value> --flow <value> [--json] [--flags-dir <value>] [--api-version <value>] [--input
+    <value> | --input-file <value>] [-p]
+
+FLAGS
+  -o, --target-org=<value>   (required) Username or alias of the target org. Not required if the `target-org`
+                             configuration variable is already set.
+  -p, --no-prompt            Run without asking for confirmation.
+      --api-version=<value>  Override the api version used for api requests made by this command
+      --flow=<value>         (required) API name of the autolaunched flow to run.
+      --input=<value>        Input variables for the flow as a JSON object.
+      --input-file=<value>   Path to a JSON file that contains the flow's input variables.
+
+GLOBAL FLAGS
+  --flags-dir=<value>  Import flag values from a directory.
+  --json               Format output as json.
+
+DESCRIPTION
+  Run the active version of an autolaunched flow.
+
+  Run a flow that has no trigger and display its output variables. The flow can change data in your org.
+
+  Use --input or --input-file to supply a JSON object. Use ISO 8601 strings for dates and date/times, arrays for
+  collections, and objects for records and Apex-defined values. For a record, include the sObject type in
+  attributes.type.
+
+  The command checks the inputs against the active version and asks for confirmation. The default answer is no. Use
+  --no-prompt to skip confirmation. This flag is required with --json or without an interactive terminal.
+
+  The command rechecks the active version immediately before sending the request. If it detects a version change, it
+  stops. Salesforce selects the active version when it processes the request. If the connection fails after submission,
+  check the org before trying again because the flow might have run.
+
+  The command exits with code 0 on success, 1 on a fault, cancellation or other failure, 2 for invalid usage, and 69 if
+  the confirmation times out after 60 seconds.
+
+EXAMPLES
+  Run a flow with inline input variables:
+
+    $ sf flow run --target-org test-sandbox --flow Start_Account_Onboarding --input \
+      '{"accountId":"001XXXXXXXXXXXXXXX","amount":42.5,"isPriority":true}'
+
+  Run a flow in a pipeline with input from a file and return JSON:
+
+    $ sf flow run --target-org test-sandbox --flow Start_Account_Onboarding --input-file inputs.json --no-prompt \
+      --json
+```
+
+_See code: [src/commands/flow/run.ts](src/commands/flow/run.ts)_
 
 ## `sf flow run test`
 

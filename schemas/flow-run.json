@@ -1,0 +1,67 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$ref": "#/definitions/FlowRunResult",
+  "definitions": {
+    "FlowRunResult": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "outcome": {
+              "type": "string",
+              "const": "Succeeded"
+            },
+            "outputs": {
+              "type": "object",
+              "additionalProperties": {}
+            },
+            "fault": {
+              "type": "null"
+            },
+            "flow": {
+              "type": "string"
+            },
+            "versionNumber": {
+              "type": "number"
+            }
+          },
+          "required": ["fault", "flow", "outcome", "outputs", "versionNumber"]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "outcome": {
+              "type": "string",
+              "const": "Faulted"
+            },
+            "outputs": {
+              "type": "object",
+              "additionalProperties": {
+                "not": {}
+              }
+            },
+            "fault": {
+              "type": "object",
+              "properties": {
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": ["message"],
+              "additionalProperties": false
+            },
+            "flow": {
+              "type": "string"
+            },
+            "versionNumber": {
+              "type": "number"
+            }
+          },
+          "required": ["fault", "flow", "outcome", "outputs", "versionNumber"]
+        }
+      ]
+    }
+  }
+}

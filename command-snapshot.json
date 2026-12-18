@@ -45,6 +45,14 @@
   },
   {
     "alias": [],
+    "command": "flow:run",
+    "flagAliases": [],
+    "flagChars": ["o", "p"],
+    "flags": ["api-version", "flags-dir", "flow", "input", "input-file", "json", "no-prompt", "target-org"],
+    "plugin": "@salesforce/plugin-flow"
+  },
+  {
+    "alias": [],
     "command": "flow:run:test",
     "flagAliases": ["classnames", "suitenames"],
     "flagChars": ["c", "d", "l", "n", "o", "r", "s", "t", "y"],
