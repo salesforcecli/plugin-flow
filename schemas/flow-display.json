@@ -1,0 +1,79 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$ref": "#/definitions/FlowDisplayResult",
+  "definitions": {
+    "FlowDisplayResult": {
+      "type": "object",
+      "properties": {
+        "flow": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "description": {
+          "type": ["string", "null"]
+        },
+        "processType": {
+          "type": "string"
+        },
+        "triggerType": {
+          "type": ["string", "null"]
+        },
+        "triggerObject": {
+          "type": ["string", "null"]
+        },
+        "apiVersion": {
+          "type": ["string", "null"]
+        },
+        "runInMode": {
+          "type": ["string", "null"]
+        },
+        "inspectedVersionNumber": {
+          "type": "number"
+        },
+        "inspectedVersionStatus": {
+          "type": "string",
+          "enum": ["Active", "Inactive"]
+        },
+        "activeVersionNumber": {
+          "type": ["number", "null"]
+        },
+        "latestVersionNumber": {
+          "type": "number"
+        },
+        "versionCount": {
+          "type": "number"
+        },
+        "versionLimit": {
+          "type": "number"
+        },
+        "lastModifiedDate": {
+          "type": "string"
+        },
+        "lastModifiedBy": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "flow",
+        "label",
+        "description",
+        "processType",
+        "triggerType",
+        "triggerObject",
+        "apiVersion",
+        "runInMode",
+        "inspectedVersionNumber",
+        "inspectedVersionStatus",
+        "activeVersionNumber",
+        "latestVersionNumber",
+        "versionCount",
+        "versionLimit",
+        "lastModifiedDate",
+        "lastModifiedBy"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

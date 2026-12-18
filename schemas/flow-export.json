@@ -1,0 +1,29 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$ref": "#/definitions/FlowExportResult",
+  "definitions": {
+    "FlowExportResult": {
+      "type": "object",
+      "properties": {
+        "flow": {
+          "type": "string"
+        },
+        "versionNumber": {
+          "type": "number"
+        },
+        "versionStatus": {
+          "type": "string",
+          "enum": ["Active", "Inactive"]
+        },
+        "file": {
+          "type": "string"
+        },
+        "overwritten": {
+          "type": "boolean"
+        }
+      },
+      "required": ["flow", "versionNumber", "versionStatus", "file", "overwritten"],
+      "additionalProperties": false
+    }
+  }
+}

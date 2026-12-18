@@ -1,5 +1,25 @@
 # Flow dependency analysis
 
+## Find direct callers and callees
+
+```bash
+sf flow dependencies list --target-org my-org --flow Account_Onboarding
+sf flow dependencies list --target-org my-org --flow Account_Onboarding --direction Callees
+sf flow dependencies list --target-org my-org --flow Account_Onboarding --direction Callers --json
+```
+
+The command inspects the active version of each flow, falling back to its latest
+version when there is no active version. Callees include direct subflows and Apex
+actions. Callers include flows that name the selected flow as a subflow.
+The search excludes Apex source and indirect calls.
+
+A caller search reads metadata for each visible flow in batches of up to four.
+Use `--direction Callees` to read a single flow. If a required page or metadata
+record can't be read, the command fails. In JSON, an empty array means the search
+completed without matches. A null value means the direction was omitted.
+
+## Inspect an explicit scan scope
+
 `flow dependencies` reads direct relationships for a selected Flow and an explicit scan scope. Run it from the plugin-flow checkout after compiling:
 
 ```bash

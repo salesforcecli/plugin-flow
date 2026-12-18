@@ -18,6 +18,30 @@
   },
   {
     "alias": [],
+    "command": "flow:dependencies:list",
+    "flagAliases": [],
+    "flagChars": ["o"],
+    "flags": ["api-version", "direction", "flags-dir", "flow", "json", "target-org"],
+    "plugin": "@salesforce/plugin-flow"
+  },
+  {
+    "alias": [],
+    "command": "flow:display",
+    "flagAliases": [],
+    "flagChars": ["o"],
+    "flags": ["api-version", "flags-dir", "flow", "json", "target-org"],
+    "plugin": "@salesforce/plugin-flow"
+  },
+  {
+    "alias": [],
+    "command": "flow:export",
+    "flagAliases": [],
+    "flagChars": ["d", "o"],
+    "flags": ["api-version", "flags-dir", "flow", "json", "output-dir", "overwrite", "target-org", "version-number"],
+    "plugin": "@salesforce/plugin-flow"
+  },
+  {
+    "alias": [],
     "command": "flow:get:log",
     "flagAliases": [],
     "flagChars": ["d", "i", "n", "o"],
@@ -41,6 +65,14 @@
       "target-org",
       "test-run-id"
     ],
+    "plugin": "@salesforce/plugin-flow"
+  },
+  {
+    "alias": [],
+    "command": "flow:list",
+    "flagAliases": [],
+    "flagChars": ["o"],
+    "flags": ["active", "api-version", "flags-dir", "json", "process-type", "target-org"],
     "plugin": "@salesforce/plugin-flow"
   },
   {

@@ -1,0 +1,88 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$ref": "#/definitions/FlowDependenciesResult",
+  "definitions": {
+    "FlowDependenciesResult": {
+      "type": "object",
+      "properties": {
+        "flow": {
+          "type": "string"
+        },
+        "inspectedVersionNumber": {
+          "type": "number"
+        },
+        "inspectedVersionStatus": {
+          "type": "string",
+          "enum": ["Active", "Inactive"]
+        },
+        "requestedDirections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FlowDependencyDirection"
+          }
+        },
+        "callees": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": ["Subflow", "ApexAction"]
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": ["type", "name"],
+                "additionalProperties": false
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "callers": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "Flow"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": ["type", "name"],
+                "additionalProperties": false
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "flow",
+        "inspectedVersionNumber",
+        "inspectedVersionStatus",
+        "requestedDirections",
+        "callees",
+        "callers"
+      ],
+      "additionalProperties": false
+    },
+    "FlowDependencyDirection": {
+      "type": "string",
+      "enum": ["Callees", "Callers"]
+    }
+  }
+}

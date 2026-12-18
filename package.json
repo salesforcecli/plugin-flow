@@ -1,6 +1,6 @@
 {
   "name": "@salesforce/plugin-flow",
-  "description": "Salesforce CLI commands for running and testing flows, analyzing dependencies, and managing versions",
+  "description": "Salesforce CLI commands to inspect, export, run, test, and manage flows",
   "version": "2.0.2",
   "dependencies": {
     "@inquirer/confirm": "^6.1.1",
@@ -8,7 +8,7 @@
     "@oclif/core": "^5.0.0",
     "@salesforce/apex-node": "^9.0.7",
     "@salesforce/core": "^9.1.9",
-    "@salesforce/flow-node": "git+https://github.com/forcedotcom/flows.git#27df8173628e08f27200092ffd12bb889fd2ea6b",
+    "@salesforce/flow-node": "git+https://github.com/forcedotcom/flows.git#bd4d3d883db3ccb999e331c03d124ab9acb5f1a5",
     "@salesforce/kit": "^4.0.0",
     "@salesforce/sf-plugins-core": "^13.0.4",
     "ansis": "^3.17.0",
@@ -65,7 +65,7 @@
     ],
     "topics": {
       "flow": {
-        "description": "Run and test flows, analyze dependencies, and manage versions",
+        "description": "Inspect, export, run, test, and manage flows",
         "subtopics": {
           "run": {
             "description": "Run an autolaunched flow or invoke flow tests"

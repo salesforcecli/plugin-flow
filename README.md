@@ -6,7 +6,7 @@
 
 ## Introduction
 
-Run autolaunched flows, invoke flow tests, analyze dependencies, and manage Flow versions with this plugin. Flow tests use `@salesforce/apex-node`. Flow execution and version management use `@salesforce/flow-node` from the [flows repository](https://github.com/forcedotcom/flows).
+List flows, display version details, find direct dependencies, export XML, run autolaunched flows, invoke flow tests, and manage versions. Flow tests use `@salesforce/apex-node`. The Flow Basics and version management commands use `@salesforce/flow-node` from the [flows repository](https://github.com/forcedotcom/flows).
 
 See [Flow version management](FLOW_VERSION_MANAGEMENT.md) and [Flow dependency analysis](FLOW_DEPENDENCIES.md) for command examples and backend compatibility.
 
@@ -80,7 +80,11 @@ $ yarn test
 <!-- commands -->
 
 - [`sf flow dependencies`](#sf-flow-dependencies)
+- [`sf flow dependencies list`](#sf-flow-dependencies-list)
+- [`sf flow display`](#sf-flow-display)
+- [`sf flow export`](#sf-flow-export)
 - [`sf flow get test`](#sf-flow-get-test)
+- [`sf flow list`](#sf-flow-list)
 - [`sf flow run`](#sf-flow-run)
 - [`sf flow run test`](#sf-flow-run-test)
 - [`sf flow version delete`](#sf-flow-version-delete)
@@ -153,6 +157,151 @@ EXAMPLES
 
 _See code: [src/commands/flow/dependencies.ts](https://github.com/salesforcecli/plugin-flow/blob/v2.0.2/src/commands/flow/dependencies.ts)_
 
+## `sf flow dependencies list`
+
+List the flows and Apex actions that a flow calls and the flows that call it.
+
+```
+USAGE
+  $ sf flow dependencies list -o <value> --flow <value> [--json] [--flags-dir <value>] [--api-version <value>] [--direction
+    Callers|Callees]
+
+FLAGS
+  -o, --target-org=<value>         (required) Username or alias of the target org. Not required if the `target-org`
+                                   configuration variable is already set.
+      --api-version=<value>        Override the api version used for api requests made by this command
+      --direction=Callers|Callees  Show only the flows that call this flow (Callers) or only what this flow calls
+                                   (Callees). Defaults to both directions.
+      --flow=<value>               (required) API name of the flow to inspect.
+
+GLOBAL FLAGS
+  --flags-dir=<value>  Import flag values from a directory.
+  --json               Format output as json.
+
+DESCRIPTION
+  List the flows and Apex actions that a flow calls and the flows that call it.
+
+  Inspect the active version of the flow, or the latest version when no version is active. Callees are the subflows and
+  Apex actions that this version calls directly. A subflow reference names a flow and Salesforce resolves its version at
+  runtime.
+
+  To find callers, the command reads the active version of each visible flow, or its latest version if none is active.
+  The search covers direct subflow references in flow metadata. It excludes Apex source, other metadata, and indirect
+  dependencies. Caller discovery reads metadata once per visible flow and can take longer in large orgs. Use --direction
+  Callees to skip the caller search.
+
+  If a required read fails, the command fails without returning a partial result. None means the search found no
+  references in the requested scope. In JSON, an empty array means the search found no matches and null means that
+  direction wasn't requested.
+
+EXAMPLES
+  Show what a flow calls and which flows call it:
+
+    $ sf flow dependencies list --target-org prod --flow Opportunity_After_Save
+
+  List flows that call a flow and return JSON:
+
+    $ sf flow dependencies list --target-org prod --flow Route_Approval --direction Callers --json
+
+  Show the subflows and Apex actions a flow calls directly:
+
+    $ sf flow dependencies list --target-org prod --flow Opportunity_After_Save --direction Callees
+```
+
+_See code: [src/commands/flow/dependencies/list.ts](src/commands/flow/dependencies/list.ts)_
+
+## `sf flow display`
+
+Show the details of a flow.
+
+```
+USAGE
+  $ sf flow display -o <value> --flow <value> [--json] [--flags-dir <value>] [--api-version <value>]
+
+FLAGS
+  -o, --target-org=<value>   (required) Username or alias of the target org. Not required if the `target-org`
+                             configuration variable is already set.
+      --api-version=<value>  Override the api version used for api requests made by this command
+      --flow=<value>         (required) API name of the flow to inspect.
+
+GLOBAL FLAGS
+  --flags-dir=<value>  Import flag values from a directory.
+  --json               Format output as json.
+
+DESCRIPTION
+  Show the details of a flow.
+
+  Inspect the active version of the flow, even when a newer draft exists. If the flow has no active version, inspect the
+  latest version. The output identifies the version used for the label, description, process type, trigger, API version,
+  and run mode.
+
+  See the active and latest version numbers, how many versions exist, the org's version limit, and who last modified the
+  inspected version. For record-triggered flows, see the triggering event and object. The version limit requires access
+  to the Flow version list API. If a system flow has no stored API version, its API version is null in JSON. Use `sf
+  flow export` to get the flow's definition.
+
+EXAMPLES
+  Show the details of a flow:
+
+    $ sf flow display --target-org prod --flow Account_Onboarding
+
+  Show the details of a flow and return JSON:
+
+    $ sf flow display --target-org prod --flow Account_Onboarding --json
+```
+
+_See code: [src/commands/flow/display.ts](src/commands/flow/display.ts)_
+
+## `sf flow export`
+
+Export the definition of one flow version to an XML file.
+
+```
+USAGE
+  $ sf flow export -o <value> --flow <value> [--json] [--flags-dir <value>] [--api-version <value>]
+    [--version-number <value>] [-d <value>] [--overwrite]
+
+FLAGS
+  -d, --output-dir=<value>      [default: .] Directory to write the file to. The command creates the directory if
+                                needed.
+  -o, --target-org=<value>      (required) Username or alias of the target org. Not required if the `target-org`
+                                configuration variable is already set.
+      --api-version=<value>     Override the api version used for api requests made by this command
+      --flow=<value>            (required) API name of the flow to export.
+      --overwrite               Replace the output file if it exists.
+      --version-number=<value>  Version number to export. Defaults to the active version, or the latest if none is
+                                active.
+
+GLOBAL FLAGS
+  --flags-dir=<value>  Import flag values from a directory.
+  --json               Format output as json.
+
+DESCRIPTION
+  Export the definition of one flow version to an XML file.
+
+  Write <flow>.flow-meta.xml without a project or manifest. The command exports the active version by default, or the
+  latest version if the flow has no active version. Use --version-number to select a specific version.
+
+  The command verifies the version returned by the Metadata API before writing the file. Use --overwrite to replace an
+  existing file. This command leaves source tracking unchanged.
+
+EXAMPLES
+  Export the active version to the current directory:
+
+    $ sf flow export --target-org prod --flow Account_Onboarding
+
+  Export a specific version and replace an existing file:
+
+    $ sf flow export --target-org prod --flow Account_Onboarding --version-number 11 --output-dir exports \
+      --overwrite
+
+  Export a flow in a pipeline and return JSON:
+
+    $ sf flow export --target-org prod --flow Account_Onboarding -d exports --json
+```
+
+_See code: [src/commands/flow/export.ts](src/commands/flow/export.ts)_
+
 ## `sf flow get test`
 
 Display test results for a specific asynchronous test run.
@@ -209,6 +358,53 @@ EXAMPLES
 ```
 
 _See code: [src/commands/flow/get/test.ts](https://github.com/salesforcecli/plugin-flow/blob/v2.0.2/src/commands/flow/get/test.ts)_
+
+## `sf flow list`
+
+List the flows in an org.
+
+```
+USAGE
+  $ sf flow list -o <value> [--json] [--flags-dir <value>] [--api-version <value>] [--active] [--process-type
+    <value>]
+
+FLAGS
+  -o, --target-org=<value>    (required) Username or alias of the target org. Not required if the `target-org`
+                              configuration variable is already set.
+      --active                Show only flows that have an active version.
+      --api-version=<value>   Override the api version used for api requests made by this command
+      --process-type=<value>  Show only flows of this process type, such as AutoLaunchedFlow. Use a processType value
+                              from the Metadata API Flow reference.
+
+GLOBAL FLAGS
+  --flags-dir=<value>  Import flag values from a directory.
+  --json               Format output as json.
+
+DESCRIPTION
+  List the flows in an org.
+
+  Show each flow's API name, process type, active and latest version numbers, and last modified date. The process type
+  and date come from the latest version. If no version is active, the Active column shows None and activeVersionNumber
+  is null in JSON.
+
+  Use `sf flow display` to inspect a flow or `sf flow version list` to see all its versions. If any page can't be read,
+  the command fails without returning a partial list.
+
+EXAMPLES
+  List the flows in an org:
+
+    $ sf flow list --target-org prod
+
+  List only flows that have an active version:
+
+    $ sf flow list --target-org prod --active
+
+  List autolaunched flows and return JSON:
+
+    $ sf flow list --target-org prod --process-type AutoLaunchedFlow --json
+```
+
+_See code: [src/commands/flow/list.ts](src/commands/flow/list.ts)_
 
 ## `sf flow run`
 
