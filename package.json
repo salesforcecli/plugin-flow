@@ -2,6 +2,9 @@
   "name": "@salesforce/plugin-flow",
   "description": "Salesforce CLI commands for Flow testing, dependency analysis, and version management",
   "version": "2.0.2",
+  "enableO11y": true,
+  "o11yUploadEndpoint": "https://794testsite.my.site.com/byolwr/webruntime/log/metrics",
+  "productFeatureId": "aJCEE0000000Gft4AE",
   "dependencies": {
     "@inquirer/confirm": "^6.1.1",
     "@inquirer/input": "^5.1.9",
