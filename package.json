@@ -2,9 +2,6 @@
   "name": "@salesforce/plugin-flow",
   "description": "Salesforce CLI commands for Flow testing, dependency analysis, and version management",
   "version": "2.0.2",
-  "enableO11y": true,
-  "o11yUploadEndpoint": "https://794testsite.my.site.com/byolwr/webruntime/log/metrics",
-  "productFeatureId": "aJCEE0000000Gft4AE",
   "dependencies": {
     "@inquirer/confirm": "^6.1.1",
     "@inquirer/input": "^5.1.9",
@@ -13,9 +10,11 @@
     "@salesforce/core": "^9.1.9",
     "@salesforce/flow-node": "git+https://github.com/forcedotcom/flows.git#62edb52597923eb005b86c71afd41476a6be23fe",
     "@salesforce/kit": "^4.0.0",
+    "@salesforce/o11y-reporter": "^1.12.0",
     "@salesforce/sf-plugins-core": "^13.0.4",
     "ansis": "^3.17.0",
-    "html-entities": "^2.6.0"
+    "html-entities": "^2.6.0",
+    "o11y_schema": "^264.84.0"
   },
   "devDependencies": {
     "@oclif/plugin-command-snapshot": "^6.0.0",

@@ -16,6 +16,7 @@
 
 import { Messages } from '@salesforce/core';
 import { Flags, SfCommand } from '@salesforce/sf-plugins-core';
+import { recordFlowCommand } from '../../flowTelemetry.js';
 import { DependencyService, type DependencyReport } from '../../services/dependencyService.js';
 
 Messages.importMessagesDirectoryFromMetaUrl(import.meta.url);
@@ -79,6 +80,7 @@ export default class Dependencies extends SfCommand<DependencyCommandReport> {
 
   public async run(): Promise<DependencyCommandReport> {
     const { flags } = await this.parse(Dependencies);
+    recordFlowCommand(this, flags['target-org']);
     const conn = flags['target-org'].getConnection(flags['api-version']);
     const service = new DependencyService({
       async query<T extends Record<string, unknown>>(

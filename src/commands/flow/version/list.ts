@@ -23,6 +23,7 @@ import {
   type ConnectFlowVersionListVersion,
 } from '@salesforce/flow-node';
 import { Flags, SfCommand } from '@salesforce/sf-plugins-core';
+import { recordFlowCommand } from '../../../flowTelemetry.js';
 import { getFlowVersionConnection } from '../../../flowVersionConnection.js';
 import { listExitCode } from '../../../reporters/flowVersionMutationReport.js';
 import { formatFlowVersionTable, type FlowVersionTableRow } from '../../../ux/flowVersionTable.js';
@@ -151,6 +152,7 @@ export default class FlowVersionList extends SfCommand<FlowVersionListCommandRes
 
   public async run(): Promise<FlowVersionListCommandResult> {
     const { flags } = await this.parse(FlowVersionList);
+    recordFlowCommand(this, flags['target-org']);
     if (!flags.flow && (flags['older-than'] !== undefined || flags.deletable)) {
       throw messages.createError('error.flowRequiredForFilters', [], [], 2);
     }

@@ -16,6 +16,7 @@
 import { LogService } from '@salesforce/apex-node';
 import { Flags, SfCommand } from '@salesforce/sf-plugins-core';
 import { Messages } from '@salesforce/core';
+import { recordFlowCommand } from '../../../flowTelemetry.js';
 import { colorLogs } from '../../../logColorize.js';
 import { outputDirectoryFlag, numberFlag, logIdFlag } from '../../../flags.js';
 
@@ -41,6 +42,7 @@ export default class Log extends SfCommand<LogGetResult> {
 
   public async run(): Promise<LogGetResult> {
     const { flags } = await this.parse(Log);
+    recordFlowCommand(this, flags['target-org']);
     const conn = flags['target-org'].getConnection(flags['api-version']);
     const logService = new LogService(conn);
 

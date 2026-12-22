@@ -25,6 +25,7 @@ import {
   type FlowVersionDeleteResult,
 } from '@salesforce/flow-node';
 import { Flags, SfCommand } from '@salesforce/sf-plugins-core';
+import { recordFlowCommand } from '../../../flowTelemetry.js';
 import { getFlowVersionConnection } from '../../../flowVersionConnection.js';
 import { ConfirmationPrompt } from '../../../ux/confirmation.js';
 import { ConfirmationTimeoutError } from '../../../ux/confirmationTimeout.js';
@@ -299,6 +300,7 @@ export default class FlowVersionPrune extends SfCommand<FlowVersionPruneCommandR
 
   public async run(): Promise<FlowVersionPruneCommandResult> {
     const { flags, metadata } = await this.parse(FlowVersionPrune);
+    recordFlowCommand(this, flags['target-org']);
     assertPruneScope(flags.flow, flags.all, flags.async);
     const policy = ((): RetentionPolicy => {
       try {

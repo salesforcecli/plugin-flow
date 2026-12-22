@@ -26,6 +26,7 @@ import {
   type FlowVersionDeletePlan,
 } from '@salesforce/flow-node';
 import { Flags, SfCommand } from '@salesforce/sf-plugins-core';
+import { recordFlowCommand } from '../../../flowTelemetry.js';
 import { ConfirmationPrompt } from '../../../ux/confirmation.js';
 import { ConfirmationTimeoutError } from '../../../ux/confirmationTimeout.js';
 import { terminalMessage } from '../../../ux/flowVersionText.js';
@@ -312,6 +313,7 @@ export default class FlowVersionDelete extends SfCommand<FlowVersionDeleteComman
         json: { type: 'boolean' },
       })
     );
+    recordFlowCommand(this, flags['target-org']);
     const json = this.jsonEnabled();
     const approved = flags['no-prompt'];
     if (flags.force) {
