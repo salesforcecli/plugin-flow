@@ -1,0 +1,32 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$ref": "#/definitions/FlowVersionJobReport",
+  "definitions": {
+    "FlowVersionJobReport": {
+      "type": "object",
+      "properties": {
+        "jobId": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/FlowVersionPruneJobStatus"
+        },
+        "targetOrg": {
+          "type": "string"
+        },
+        "apiVersion": {
+          "type": "string"
+        }
+      },
+      "required": ["jobId", "status", "targetOrg", "apiVersion"],
+      "additionalProperties": false
+    },
+    "FlowVersionPruneJobStatus": {
+      "$ref": "#/definitions/FlowVersionJobStatus"
+    },
+    "FlowVersionJobStatus": {
+      "type": "string",
+      "enum": ["Scheduled", "Running", "Complete", "Error"]
+    }
+  }
+}

@@ -18,6 +18,7 @@ import { CancellationTokenSource, TestLevel, TestResult, TestService, TestRunIdR
 import { SfCommand, Flags, Ux } from '@salesforce/sf-plugins-core';
 import { Messages, SfError } from '@salesforce/core';
 import { Duration } from '@salesforce/kit';
+import { recordFlowCommand } from '../../../flowTelemetry.js';
 import { RunResult, TestReporter } from '../../../reporters/index.js';
 import {
   resultFormatFlag,
@@ -59,6 +60,7 @@ export default class FlowRunTest extends SfCommand<FlowRunTestResult> {
   public async run(): Promise<FlowRunTestResult> {
     // parse the provided flags
     const { flags } = await this.parse(FlowRunTest);
+    recordFlowCommand(this, flags['target-org']);
 
     const testLevel = await validateFlags(
       flags['class-names'],

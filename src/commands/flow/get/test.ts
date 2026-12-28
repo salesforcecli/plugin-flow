@@ -17,6 +17,7 @@
 import { TestService } from '@salesforce/apex-node';
 import { Flags, SfCommand, Ux } from '@salesforce/sf-plugins-core';
 import { Messages } from '@salesforce/core';
+import { recordFlowCommand } from '../../../flowTelemetry.js';
 import { RunResult, TestReporter } from '../../../reporters/index.js';
 import {
   codeCoverageFlag,
@@ -47,6 +48,7 @@ export default class Test extends SfCommand<RunResult> {
 
   public async run(): Promise<RunResult> {
     const { flags } = await this.parse(Test);
+    recordFlowCommand(this, flags['target-org']);
 
     const conn = flags['target-org'].getConnection(flags['api-version']);
 
