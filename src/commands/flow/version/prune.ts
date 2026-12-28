@@ -269,6 +269,41 @@ const assertPruneScope = (flow: string | undefined, all: boolean, async: boolean
   throw messages.createError(async ? 'error.scopeRequired' : 'error.syncScopeRequired', [], [], 2);
 };
 
+// The version list is available independently of cleanup. Standard SOQL evaluates runtime
+// action visibility for the current user and org. Any visible Flow supplies the required record context.
+const cleanupAvailable = async (connection: Connection): Promise<boolean> => {
+  const flows = await connection.query<{ Id: string }>('SELECT Id FROM FlowRecord LIMIT 1');
+  const id = flows.records[0]?.Id;
+  if (
+    flows.done !== true ||
+    flows.totalSize !== 1 ||
+    flows.records.length !== 1 ||
+    typeof id !== 'string' ||
+    !/^[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?$/.test(id)
+  )
+    return false;
+  const actions = await connection.query<{ ApiName: string; Type: string }>(
+    `SELECT ApiName, Type FROM PlatformAction WHERE SourceEntity = '${id}' ` +
+      "AND ActionListContext = 'RelatedList' AND RelatedSourceEntity = 'FlowRecordVersions' AND RetrievalMode = 'All'"
+  );
+  return (
+    actions.done === true &&
+    actions.totalSize === actions.records.length &&
+    actions.records.some(
+      (action) => action.Type === 'StandardButton' && action.ApiName === 'SelectFlowVersionCleanupCandidates'
+    )
+  );
+};
+
+const assertCleanupAvailable = async (connection: Connection): Promise<void> => {
+  const apiVersion = Number(connection.getApiVersion());
+  if (!Number.isFinite(apiVersion) || apiVersion < 69) throw messages.createError('error.cleanupApiVersion', [], [], 2);
+  const available = await cleanupAvailable(connection).catch(() => {
+    throw messages.createError('error.cleanupCheckFailed');
+  });
+  if (!available) throw messages.createError('error.cleanupUnavailable');
+};
+
 export default class FlowVersionPrune extends SfCommand<FlowVersionPruneCommandResult> {
   public static readonly summary = messages.getMessage('summary');
   public static readonly description = messages.getMessage('description');
@@ -317,7 +352,8 @@ export default class FlowVersionPrune extends SfCommand<FlowVersionPruneCommandR
     const canPrompt = !json && process.stdin.isTTY === true && process.stdout.isTTY === true;
     const dryRun = previewRequested(flags['dry-run'], approved, canPrompt);
     const org = flags['target-org'];
-    const connection = await getFlowVersionConnection(org, flags['api-version']);
+    const connection = await getFlowVersionConnection(org, flags['api-version'], 69);
+    await assertCleanupAvailable(connection);
     if (flags.async)
       return this.runAsyncPrune({
         connection,
@@ -380,6 +416,8 @@ export default class FlowVersionPrune extends SfCommand<FlowVersionPruneCommandR
       }
     }
     report.confirmed = count > 0;
+    // Synchronous prune uses normal deletion, which does not check cleanup access after confirmation.
+    if (report.confirmed) await assertCleanupAvailable(connection);
     report.deletion = await service.execute(plan).catch(sdkError);
     report.outcome = report.deletion.outcome;
     return finish();

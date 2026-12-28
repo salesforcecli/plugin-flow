@@ -6,7 +6,7 @@ Preview or execute retention cleanup for one Flow or all Flows in an org.
 
 Delete old inactive versions of one Flow. The command keeps the Active version, the latest N by version number (default 5), and versions last modified within the --older-than period (default 90d). Versions exactly at the age cutoff are kept. Missing Last Modified Date never makes a version a cleanup candidate. This command never force-deletes.
 
-The API version is selected automatically from your Salesforce CLI configuration or the org's latest supported version. Use --api-version only when you need to override that selection.
+Preview and execution require access to flow version cleanup and API version 69.0 or later. The API version is selected automatically from your Salesforce CLI configuration or the org's latest supported version. Use --api-version only when you need to override that selection.
 
 The command reads the complete unfiltered Core list before applying retention. Preview uses the list response without a separate deletion-assessment call. Only old, unprotected versions that the list marks deletable are candidates. Versions already blocked by the list, and versions whose eligibility could not be read, remain visible. After confirmation, Core checks deletion restrictions again during execution. Each version is handled independently. A blocked version remains in the org and does not prevent eligible versions from being deleted.
 
@@ -105,6 +105,18 @@ Use --flow with the Flow API name.
 # error.invalidRetentionPolicy.actions
 
 Use --keep-latest with an integer of at least 1 and --older-than with a duration such as 90d.
+
+# error.cleanupApiVersion
+
+Flow version cleanup requires API version 69.0 or later. Use --api-version 69.0 or a later supported version.
+
+# error.cleanupUnavailable
+
+Flow version cleanup is unavailable for this user in the target org. Check that cleanup is enabled and that you have permission to delete flows.
+
+# error.cleanupCheckFailed
+
+Couldn't verify access to flow version cleanup. Check your connection and permissions, then try again.
 
 # error.tooManyCandidates
 

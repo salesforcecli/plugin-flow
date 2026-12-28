@@ -128,6 +128,8 @@ describe('flow version prune command', () => {
   let log: sinon.SinonStub;
   let logJson: sinon.SinonStub;
   let getConnection: sinon.SinonStub;
+  let query: sinon.SinonStub;
+  let actions: sinon.SinonStub;
   let originalExitCode: typeof process.exitCode;
   let originalInputTTY: PropertyDescriptor | undefined;
   let originalOutputTTY: PropertyDescriptor | undefined;
@@ -159,7 +161,23 @@ describe('flow version prune command', () => {
     deletion = execution(plan);
     ({ log, logJson } = stubSfCommandUx(sandbox));
     confirm = sandbox.stub(ConfirmationPrompt.prototype, 'confirm').resolves(false);
-    getConnection = sandbox.stub().returns({ getApiVersion: () => '67.0' });
+    query = sandbox.stub();
+    query.withArgs('SELECT Id FROM FlowRecord LIMIT 1').resolves({
+      records: [{ Id: '2aF000000000001AAA' }],
+      totalSize: 1,
+      done: true,
+    });
+    actions = query
+      .withArgs(
+        "SELECT ApiName, Type FROM PlatformAction WHERE SourceEntity = '2aF000000000001AAA' " +
+          "AND ActionListContext = 'RelatedList' AND RelatedSourceEntity = 'FlowRecordVersions' AND RetrievalMode = 'All'"
+      )
+      .resolves({
+        records: [{ ApiName: 'SelectFlowVersionCleanupCandidates', Type: 'StandardButton' }],
+        totalSize: 1,
+        done: true,
+      });
+    getConnection = sandbox.stub().returns({ getApiVersion: () => '69.0', query });
     sandbox.stub(Org, 'create').resolves({
       getConnection,
       getUsername: () => 'unit@example.com',
@@ -182,8 +200,73 @@ describe('flow version prune command', () => {
     }
   });
 
+  for (const mode of ['--dry-run', '--execute', '--no-prompt']) {
+    it(`rejects ${mode} without planning or prompting when only manual deletion is available`, async () => {
+      interactive(true);
+      actions.resolves({
+        records: [
+          { ApiName: 'DeleteSelectedFlowRecordVersions', Type: 'StandardButton' },
+          { ApiName: 'SelectFlowVersionCleanupCandidates', Type: 'CustomButton' },
+        ],
+        totalSize: 2,
+        done: true,
+      });
+      const failure = await error([...args, mode]);
+      expect(failure.message).to.include('cleanup is unavailable');
+      expect(failure.exitCode).to.equal(1);
+      expect(planStub.called || confirm.called || execute.called || log.called).to.equal(false);
+    });
+  }
+
+  it('stops before querying when the selected API cannot report cleanup access', async () => {
+    getConnection.returns({ getApiVersion: () => '68.0', query });
+    const failure = await error([...args, '--api-version', '68.0']);
+    expect(failure.message).to.include('69.0');
+    expect(failure.exitCode).to.equal(2);
+    expect(query.called || planStub.called || execute.called).to.equal(false);
+  });
+
+  it('rejects an invalid Flow record ID before constructing an action query', async () => {
+    query.withArgs('SELECT Id FROM FlowRecord LIMIT 1').resolves({
+      records: [{ Id: "2aF000000000001'XX" }],
+      totalSize: 1,
+      done: true,
+    });
+    expect((await error(args)).exitCode).to.equal(1);
+    expect(query.calledOnce).to.equal(true);
+    expect(planStub.called || confirm.called || execute.called).to.equal(false);
+  });
+
+  it('keeps JSON free of candidates when action metadata is incomplete', async () => {
+    actions.resolves({
+      records: [{ ApiName: 'SelectFlowVersionCleanupCandidates', Type: 'StandardButton' }],
+      totalSize: 2,
+      done: false,
+    });
+    expect((await error([...args, '--dry-run', '--json'])).exitCode).to.equal(1);
+    expect(logJson.firstCall.args[0]).to.include({ status: 1, result: undefined });
+    expect(planStub.called || confirm.called || execute.called).to.equal(false);
+  });
+
+  it('does not expose query failures or fall back to local selection', async () => {
+    actions.rejects(new Error('sensitive query failure'));
+    const failure = await error([...args, '--no-prompt']);
+    expect(failure.message).to.include("Couldn't verify access").and.not.to.include('sensitive');
+    expect(planStub.called || confirm.called || execute.called).to.equal(false);
+  });
+
+  it('checks access again before synchronous deletion if cleanup was disabled during confirmation', async () => {
+    interactive(true);
+    confirm.resolves(true);
+    actions.onSecondCall().resolves({ records: [], totalSize: 0, done: true });
+    expect((await error(args)).message).to.include('cleanup is unavailable');
+    expect(confirm.calledOnce && actions.calledTwice).to.equal(true);
+    expect(execute.called).to.equal(false);
+  });
+
   it('previews with approved defaults when there is no terminal and performs no mutation', async () => {
     const result = await runSyncPrune(args);
+    expect(actions.calledOnce && actions.calledBefore(planStub)).to.equal(true);
     expect(planStub.firstCall.args).to.deep.equal([{ flowName: 'Invoice' }, { keepLatest: 5, olderThanDays: 90 }]);
     expect(result).to.include({ flow: 'Invoice', dryRun: true });
     expect(result).not.to.have.any.keys('plan', 'deletion');
@@ -274,7 +357,8 @@ describe('flow version prune command', () => {
       .onSecondCall()
       .resolves(page([makeRow(3, 'Obsolete', '2026-03-01T00:00:00Z'), makeRow(4, 'Draft', null)], null));
     getConnection.returns({
-      getApiVersion: () => '67.0',
+      getApiVersion: () => '69.0',
+      query,
       getAuthInfoFields: () => ({ orgId: '00D000000000001EAA' }),
       request,
     });

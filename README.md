@@ -619,8 +619,9 @@ DESCRIPTION
   cutoff are kept. Missing Last Modified Date never makes a version a cleanup candidate. This command never
   force-deletes.
 
-  The API version is selected automatically from your Salesforce CLI configuration or the org's latest supported
-  version. Use --api-version only when you need to override that selection.
+  Preview and execution require access to flow version cleanup and API version 69.0 or later. The API version is
+  selected automatically from your Salesforce CLI configuration or the org's latest supported version. Use --api-version
+  only when you need to override that selection.
 
   The command reads the complete unfiltered Core list before applying retention. Preview uses the list response without
   a separate deletion-assessment call. Only old, unprotected versions that the list marks deletable are candidates.

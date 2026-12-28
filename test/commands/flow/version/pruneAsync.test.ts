@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { rejects } from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import Ajv from 'ajv';
 import { expect } from 'chai';
@@ -113,7 +114,8 @@ const runAsync = async (args: string[]) => {
 
 describe('flow version prune --async command', () => {
   const sandbox = sinon.createSandbox();
-  const args = ['--target-org', 'source', '--api-version', '67.0', '--flow', 'Invoice', '--async'];
+  const args = ['--target-org', 'source', '--api-version', '69.0', '--flow', 'Invoice', '--async'];
+  let actions: sinon.SinonStub;
   let submit: sinon.SinonStub;
   let operation: sinon.SinonStub;
   let list: sinon.SinonStub;
@@ -143,8 +145,19 @@ describe('flow version prune --async command', () => {
     interactive(false);
     ({ log, logJson, logToStderr } = stubSfCommandUx(sandbox));
     stderrWrite = sandbox.stub(process.stderr, 'write').returns(true);
+    const query = sandbox.stub();
+    query.withArgs('SELECT Id FROM FlowRecord LIMIT 1').resolves({
+      records: [{ Id: '2aF000000000001' }],
+      totalSize: 1,
+      done: true,
+    });
+    actions = query.withArgs(sinon.match('FROM PlatformAction')).resolves({
+      records: [{ ApiName: 'SelectFlowVersionCleanupCandidates', Type: 'StandardButton' }],
+      totalSize: 1,
+      done: true,
+    });
     sandbox.stub(Org, 'create').resolves({
-      getConnection: () => ({ getApiVersion: () => '67.0' }),
+      getConnection: () => ({ getApiVersion: () => '69.0', query }),
       getUsername: () => 'async-unit@example.invalid',
     } as unknown as Org);
     submit = sandbox.stub(ConnectFlowVersionPruneJobClient.prototype, 'submitPrune').resolves(scheduled);
@@ -174,6 +187,18 @@ describe('flow version prune --async command', () => {
       }
     }
   });
+
+  for (const scope of [
+    ['--flow', 'Invoice', '--dry-run'],
+    ['--all', '--no-prompt'],
+  ]) {
+    it(`stops async ${scope.join(' ')} before planning or submission when cleanup is unavailable`, async () => {
+      actions.resolves({ records: [], totalSize: 0, done: true });
+      await rejects(FlowVersionPrune.run(['-o', 'source', '--async', '--json', ...scope]), /cleanup is unavailable/);
+      expect(logJson.firstCall.args[0]).to.include({ status: 1, result: undefined });
+      expect(plan.called || confirm.called || submit.called || execute.called || log.called).to.equal(false);
+    });
+  }
 
   for (const approval of [[], ['--no-prompt'], ['--execute']]) {
     it(`never queues a job for explicit dry-run with ${approval.join(' ') || 'no execution flag'}`, async () => {
