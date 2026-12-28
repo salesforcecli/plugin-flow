@@ -1,11 +1,13 @@
 {
   "name": "@salesforce/plugin-flow",
-  "description": "Plugin for testing flows",
+  "description": "Salesforce CLI commands to inspect, export, run, and test flows",
   "version": "2.0.2",
   "dependencies": {
+    "@inquirer/confirm": "^6.1.1",
     "@oclif/core": "^5.0.0",
     "@salesforce/apex-node": "^9.0.7",
     "@salesforce/core": "^9.1.9",
+    "@salesforce/flow-node": "git+https://github.com/forcedotcom/flows.git#67e26d1d526ea80612fff133556257f24713c6ea",
     "@salesforce/kit": "^4.0.0",
     "@salesforce/sf-plugins-core": "^13.0.4",
     "ansis": "^3.17.0"
@@ -60,10 +62,10 @@
     ],
     "topics": {
       "flow": {
-        "description": "Commands for testing flows",
+        "description": "Inspect, export, run, and test flows",
         "subtopics": {
           "run": {
-            "description": "Running flow tests"
+            "description": "Run an autolaunched flow or invoke flow tests"
           },
           "get": {
             "description": "Getting flow test results"
@@ -107,7 +109,9 @@
       "files": [
         "src/**/*.ts",
         "**/tsconfig.json",
-        "messages/**"
+        "messages/**",
+        "package.json",
+        "yarn.lock"
       ],
       "output": [
         "lib/**",
@@ -160,13 +164,19 @@
       },
       "files": [
         "test/**/*.ts",
+        "test/**/*.mjs",
         "src/**/*.ts",
         "**/tsconfig.json",
         ".mocha*",
         "!*.nut.ts",
-        ".nycrc"
+        ".nycrc",
+        "package.json",
+        "yarn.lock"
       ],
-      "output": []
+      "output": [],
+      "dependencies": [
+        "compile"
+      ]
     },
     "test:command-reference": {
       "command": "node --loader ts-node/esm --no-warnings=ExperimentalWarning \"./bin/dev.js\" commandreference:generate --erroronwarnings",

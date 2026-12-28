@@ -1,0 +1,38 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$ref": "#/definitions/FlowListResult",
+  "definitions": {
+    "FlowListResult": {
+      "type": "object",
+      "properties": {
+        "flows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "flow": {
+                "type": "string"
+              },
+              "processType": {
+                "type": "string"
+              },
+              "activeVersionNumber": {
+                "type": ["number", "null"]
+              },
+              "latestVersionNumber": {
+                "type": "number"
+              },
+              "lastModifiedDate": {
+                "type": "string"
+              }
+            },
+            "required": ["flow", "processType", "activeVersionNumber", "latestVersionNumber", "lastModifiedDate"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["flows"],
+      "additionalProperties": false
+    }
+  }
+}
