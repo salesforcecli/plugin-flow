@@ -6,7 +6,7 @@
 
 ## Introduction
 
-List flows, inspect versions, find direct dependencies, export XML, run active autolaunched flows, and run flow tests. The Flow Basics commands use `@salesforce/flow-node`. Flow tests use `@salesforce/apex-node`.
+List flows, inspect versions, find direct dependencies, export XML, run active autolaunched flows, delete inactive flows, and run flow tests. The Flow Basics commands use `@salesforce/flow-node`. Flow tests use `@salesforce/apex-node`.
 
 ### Building the Plugin
 
@@ -57,6 +57,7 @@ $ yarn test
 # Commands
 
 <!-- commands -->
+* [`sf flow delete`](#sf-flow-delete)
 * [`sf flow dependencies list`](#sf-flow-dependencies-list)
 * [`sf flow display`](#sf-flow-display)
 * [`sf flow export`](#sf-flow-export)
@@ -64,6 +65,57 @@ $ yarn test
 * [`sf flow list`](#sf-flow-list)
 * [`sf flow run`](#sf-flow-run)
 * [`sf flow run test`](#sf-flow-run-test)
+
+## `sf flow delete`
+
+Delete an inactive flow and all its versions.
+
+```
+USAGE
+  $ sf flow delete -o <value> --flow <value> [--json] [--flags-dir <value>] [--api-version <value>] [-p]
+
+FLAGS
+  -o, --target-org=<value>   (required) Username or alias of the target org. Not required if the `target-org`
+                             configuration variable is already set.
+  -p, --no-prompt            Delete the flow and all its versions without asking for confirmation.
+      --api-version=<value>  Override the api version used for api requests made by this command
+      --flow=<value>         (required) API name of the flow to delete, including its namespace if applicable.
+
+GLOBAL FLAGS
+  --flags-dir=<value>  Import flag values from a directory.
+  --json               Format output as json.
+
+DESCRIPTION
+  Delete an inactive flow and all its versions.
+
+  This command deletes the flow definition and every version in the target org. You can't undo this operation with the
+  CLI. To delete specific versions, use `sf flow version delete`.
+
+  Deactivate the active version in Flow Builder first. To check which flows call this flow, run `sf flow dependencies
+  list --target-org <org> --flow <flow> --direction Callers`.
+
+  The command shows the flow, number of versions, and target org before asking for confirmation. The default answer is
+  no. If the versions change after inspection, Salesforce rejects the request. This command requires API version 69.0 or
+  later and supports up to 100 versions per flow.
+
+  Use --no-prompt to skip confirmation. This flag is required with --json or without an interactive terminal. Press
+  Ctrl-C to cancel the prompt (exit code 1). If you don't answer within 60 seconds, the command exits with code 69.
+  Neither action deletes the flow.
+
+  If the connection fails after submission, the flow might have been deleted. The command exits with code 1 without
+  retrying. Check the org with `sf flow display` before trying again.
+
+EXAMPLES
+  Delete a flow after confirming its name and version count:
+
+    $ sf flow delete --target-org test-sandbox --flow Old_Lead_Router
+
+  Delete a flow without a prompt and return JSON:
+
+    $ sf flow delete --target-org test-sandbox --flow Old_Lead_Router --no-prompt --json
+```
+
+_See code: [src/commands/flow/delete.ts](https://github.com/salesforcecli/plugin-flow/blob/v2.0.2/src/commands/flow/delete.ts)_
 
 ## `sf flow dependencies list`
 

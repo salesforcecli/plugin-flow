@@ -1,6 +1,14 @@
 [
   {
     "alias": [],
+    "command": "flow:delete",
+    "flagAliases": [],
+    "flagChars": ["o", "p"],
+    "flags": ["api-version", "flags-dir", "flow", "json", "no-prompt", "target-org"],
+    "plugin": "@salesforce/plugin-flow"
+  },
+  {
+    "alias": [],
     "command": "flow:dependencies:list",
     "flagAliases": [],
     "flagChars": ["o"],
