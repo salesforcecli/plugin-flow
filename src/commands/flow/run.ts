@@ -115,17 +115,17 @@ export default class Run extends SfCommand<FlowRunResult> {
     let result: FlowRunResult;
     try {
       const service = new FlowRunService(org.getConnection(flags['api-version']));
-      result = await service.run(
-        flags.flow,
-        inputs,
-        async ({ flow, versionNumber }) =>
-          flags['no-prompt'] ||
-          new ConfirmationPrompt().confirm({
-            message: messages.getMessage('confirm', [terminalText(flow), versionNumber, targetOrg]),
-            defaultAnswer: false,
-            ms: 60_000,
-          })
-      );
+      let prompted = false;
+      result = await service.run(flags.flow, inputs, async ({ flow, versionNumber }) => {
+        if (flags['no-prompt']) return true;
+        const prompt = prompted ? 'confirm.changed' : 'confirm';
+        prompted = true;
+        return new ConfirmationPrompt().confirm({
+          message: messages.getMessage(prompt, [terminalText(flow), versionNumber, targetOrg]),
+          defaultAnswer: false,
+          ms: 60_000,
+        });
+      });
     } catch (error) {
       if (error instanceof ConfirmationTimeoutError) throw messages.createError('error.timeout', [], [], 69);
       if (!(error instanceof FlowRunError)) throw messages.createError('error.unexpected');

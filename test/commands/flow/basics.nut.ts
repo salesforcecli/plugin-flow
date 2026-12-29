@@ -145,6 +145,22 @@ describe('Flow commands (offline CLI)', () => {
     ]);
   });
 
+  it('rechecks inputs after activation and runs once by name with the last inspected version in the result', () => {
+    const args = ['run', '--flow', 'Reprice', '--input', '{"price":42}', '--no-prompt'];
+    expect(run(args).result).to.include({ flow: 'Reprice', versionNumber: 2, outcome: 'Succeeded' });
+    expect(readFileSync(join(home, 'describes.log'), 'utf8')).to.equal('DOUBLE\nINTEGER\n');
+    expect(posts()).to.deep.equal([
+      { path: '/services/data/v69.0/actions/custom/flow/Reprice', body: { inputs: [{ price: 42 }] } },
+    ]);
+  });
+
+  it('stops before submission when a newly active version requires an integer', () => {
+    const args = ['run', '--flow', 'Reprice', '--input', '{"price":42.5}', '--no-prompt'];
+    expect(run(args, 2).name).to.equal('INVALID_FLOW_INPUT');
+    expect(readFileSync(join(home, 'describes.log'), 'utf8')).to.equal('DOUBLE\nINTEGER\n');
+    expect(posts()).to.deep.equal([]);
+  });
+
   it('keeps the flow run test subcommand accessible', () => {
     expect(invoke(['run', 'test', '--help'], 0))
       .to.include('sf flow run test')

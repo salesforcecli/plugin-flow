@@ -78,8 +78,13 @@ const toolingQuery = async (soql) => {
 const zipFile =
   'UEsDBAoAAAAAAAAAIVxRD4q2VAAAAFQAAAAUAAAAZmxvd3MvRXhhbXBsZS0xLmZsb3c8RmxvdyB4bWxucz0iaHR0cDovL3NvYXAuc2ZvcmNlLmNvbS8yMDA2LzA0L21ldGFkYXRhIj48c3RhdHVzPkFjdGl2ZTwvc3RhdHVzPjwvRmxvdz5QSwECFAAKAAAAAAAAACFcUQ+KtlQAAABUAAAAFAAAAAAAAAAAAAAAAAAAAAAAZmxvd3MvRXhhbXBsZS0xLmZsb3dQSwUGAAAAAAEAAQBCAAAAhgAAAAAA';
 
+// Each invocation has its own process. Reprice activates version 2 immediately
+// after the first describe, changing the price input from double to integer.
+let activeVersion = 1;
+
 function respond({ url, method, body }) {
-  const path = new URL(url).pathname;
+  const { pathname, search } = new URL(url);
+  const path = pathname + search;
   const payload = method === 'POST' ? JSON.parse(body) : undefined;
   if (method === 'POST') appendFileSync('posts.jsonl', JSON.stringify({ path, body: payload }) + '\n');
   switch (`${method} ${path}`) {
@@ -89,11 +94,18 @@ function respond({ url, method, body }) {
       return { flowDefinitionId: definitions[1].Id, flow: 'Draft', versionsDeleted: 2 };
     case 'GET /services/data/v69.0/actions/custom/flow/Example':
       return { name: 'Example', inputs: [{ name: 'price', type: 'DOUBLE', required: true, maxOccurs: 1 }] };
+    case 'GET /services/data/v69.0/actions/custom/flow/Reprice': {
+      const type = activeVersion === 1 ? 'DOUBLE' : 'INTEGER';
+      appendFileSync('describes.log', type + '\n');
+      activeVersion = 2;
+      return { name: 'Reprice', inputs: [{ name: 'price', type, required: true, maxOccurs: 1 }] };
+    }
+    case 'POST /services/data/v69.0/actions/custom/flow/Reprice':
     case 'POST /services/data/v69.0/actions/custom/flow/Example':
       if (payload.inputs[0].price < 0) {
         return [
           {
-            actionName: 'Example',
+            actionName: path.split('/').at(-1),
             isSuccess: false,
             errors: [{ statusCode: 'FLOW_ELEMENT_ERROR', message: 'sensitive record value' }],
             outputValues: { Flow__InterviewStatus: 'Error', total: -1 },
@@ -102,7 +114,7 @@ function respond({ url, method, body }) {
       }
       return [
         {
-          actionName: 'Example',
+          actionName: path.split('/').at(-1),
           isSuccess: true,
           errors: null,
           outputValues: { Flow__InterviewStatus: 'Finished', total: 42 },
@@ -125,13 +137,14 @@ Org.create = async ({ aliasOrUsername }) => {
   });
   connection.tooling.query = toolingQuery;
   connection.query = async (soql) => {
-    assert.match(soql, /FROM FlowDefinitionView WHERE ApiName = 'Example'/);
+    const flow = /FROM FlowDefinitionView WHERE ApiName = '(Example|Reprice)'/.exec(soql)?.[1];
+    assert.ok(flow, soql);
     return page([
       {
-        ApiName: 'Example',
+        ApiName: flow,
         NamespacePrefix: null,
-        ActiveVersionId: active,
-        VersionNumber: 1,
+        ActiveVersionId: activeVersion === 1 ? active : definitions[0].LatestVersionId,
+        VersionNumber: activeVersion,
         ProcessType: processType,
         TriggerType: null,
       },

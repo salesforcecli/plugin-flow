@@ -403,9 +403,13 @@ DESCRIPTION
   The command checks the inputs against the active version and asks for confirmation. The default answer is no. Use
   --no-prompt to skip confirmation. This flag is required with --json or without an interactive terminal.
 
-  The command rechecks the active version immediately before sending the request. If it detects a version change, it
-  stops. Salesforce selects the active version when it processes the request. If the connection fails after submission,
-  check the org before trying again because the flow might have run.
+  Salesforce runs the version active when it starts the interview. If the CLI detects an activation change before
+  submission, it checks your inputs against the new active version and asks again unless you specified --no-prompt. If
+  the active version changes again during this check, the command stops without submitting the request.
+
+  In JSON, versionNumber identifies the last version the CLI checked. The active version can change between that check
+  and execution. If the connection fails after submission, check the org before trying again because the flow might have
+  run.
 
   The command exits with code 0 on success, 1 on a fault, cancellation or other failure, 2 for invalid usage, and 69 if
   the confirmation times out after 60 seconds.

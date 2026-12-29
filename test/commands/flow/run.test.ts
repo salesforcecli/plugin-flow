@@ -185,11 +185,62 @@ describe('flow run command', () => {
         .to.have.property('message')
         .that.matches(/Price_Quote.*12.*test@example.com/);
       sinon.assert.callOrder(confirm, execute);
-      expect(ux.log.args.flat().join(' ')).to.include('succeeded');
+      expect(ux.log.args.flat().join(' ')).to.include('last checked version 12').and.include('succeeded');
       expect(ux.table.firstCall.args[0].data).to.deep.include({ name: 'review', value: 'false' });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+
+  describe('activation change before submission', () => {
+    beforeEach(() => {
+      terminal(true);
+      confirm.onFirstCall().resolves(true);
+      run.callsFake(async (_flow: string, _inputs: unknown, approve: (t: typeof target) => Promise<boolean>) => {
+        const refreshed = { ...target, versionNumber: 13 };
+        if (!(await approve(target)) || !(await approve(refreshed))) {
+          throw new FlowRunError('RUN_CANCELED', 'Canceled.');
+        }
+        return execute() as FlowRunResult;
+      });
+      execute.returns({ ...success, versionNumber: 13 });
+    });
+
+    it('asks again for the refreshed version before submitting', async () => {
+      confirm.onSecondCall().resolves(true);
+      await Run.run(args);
+      expect(confirm.calledTwice).to.equal(true);
+      expect(confirm.firstCall.args[0]).to.have.property('message').that.includes('currently version 12');
+      expect(confirm.secondCall.args[0]).to.include({ defaultAnswer: false, ms: 60_000 });
+      expect(confirm.secondCall.args[0])
+        .to.have.property('message')
+        .that.matches(/active version changed.*Price_Quote version 13.*test@example.com/);
+      expect(execute.calledOnce).to.equal(true);
+      expect(ux.log.args.flat().join(' ')).to.include('last checked version 13');
+    });
+
+    it('lets the user decline the refreshed version', async () => {
+      await rejects(Run.run(args), { exitCode: 1 });
+      expect(confirm.calledTwice).to.equal(true);
+      expect(execute.called).to.equal(false);
+    });
+
+    it('honors the second confirmation timeout', async () => {
+      confirm.onSecondCall().rejects(new ConfirmationTimeoutError());
+      await rejects(Run.run(args), { exitCode: 69 });
+      expect(execute.called).to.equal(false);
+    });
+
+    it('keeps no-prompt JSON output clean after revalidation', async () => {
+      await Run.run([...args, '--no-prompt', '--json']);
+      expect(confirm.called || ux.log.called || ux.logToStderr.called).to.equal(false);
+      expect(execute.calledOnce).to.equal(true);
+      expect(ux.logJson.firstCall.args[0]).to.deep.equal({
+        status: 0,
+        result: { ...success, versionNumber: 13 },
+        warnings: [],
+      });
+    });
   });
 
   for (const json of [true, false]) {
@@ -277,7 +328,7 @@ describe('flow run command', () => {
   it('reports faults on stderr without printing a success table', async () => {
     execute.returns(fault);
     await Run.run([...args, '--no-prompt']);
-    expect(ux.logToStderr.args.flat().join(' ')).to.include(fault.fault.message);
+    expect(ux.logToStderr.args.flat().join(' ')).to.include('last checked version 12').and.include(fault.fault.message);
     expect(ux.table.called).to.equal(false);
     expect(process.exitCode).to.equal(1);
   });

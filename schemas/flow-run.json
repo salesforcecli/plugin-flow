@@ -61,7 +61,8 @@
           },
           "required": ["fault", "flow", "outcome", "outputs", "versionNumber"]
         }
-      ]
+      ],
+      "description": "versionNumber is the last inspected active version. Salesforce selects the active version at execution."
     }
   }
 }
