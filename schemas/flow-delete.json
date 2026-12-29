@@ -1,0 +1,19 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$ref": "#/definitions/FlowDeleteResult",
+  "definitions": {
+    "FlowDeleteResult": {
+      "type": "object",
+      "properties": {
+        "flow": {
+          "type": "string"
+        },
+        "versionsDeleted": {
+          "type": "number"
+        }
+      },
+      "required": ["flow", "versionsDeleted"],
+      "additionalProperties": false
+    }
+  }
+}

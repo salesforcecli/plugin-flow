@@ -1,10 +1,31 @@
 {
-  "test": {
-    "testsPath": "test/**/*.test.ts"
-  },
   "wireit": {
     "test": {
       "dependencies": ["test:compile", "test:only", "lint"]
+    },
+    "test:only": {
+      "command": "c8 mocha \"test/**/*.test.ts\" --fail-zero && node -e \"require('node:assert').ok(require('./coverage/coverage-summary.json').total.lines.total > 0, 'No source coverage recorded')\"",
+      "env": {
+        "FORCE_COLOR": "2"
+      },
+      "files": [
+        "test/**/*.ts",
+        "test/**/*.mjs",
+        "src/**/*.ts",
+        "**/tsconfig.json",
+        ".mocha*",
+        "!*.nut.ts",
+        ".c8rc.json",
+        "package.json",
+        "yarn.lock"
+      ],
+      "output": ["coverage/coverage-summary.json", "coverage/lcov.info"],
+      "dependencies": ["compile"]
+    },
+    "test:command-reference": {
+      "command": "node --loader ts-node/esm --no-warnings=ExperimentalWarning \"./bin/dev.js\" commandreference:generate --error-on-warnings",
+      "files": ["src/**/*.ts", "messages/**", "package.json"],
+      "output": ["tmp/root"]
     }
   }
 }

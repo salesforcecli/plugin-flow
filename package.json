@@ -1,11 +1,13 @@
 {
   "name": "@salesforce/plugin-flow",
-  "description": "Plugin for testing flows",
+  "description": "Salesforce CLI commands to inspect, export, run, delete, and test flows",
   "version": "2.0.2",
   "dependencies": {
+    "@inquirer/confirm": "^6.1.1",
     "@oclif/core": "^5.0.0",
     "@salesforce/apex-node": "^9.0.7",
     "@salesforce/core": "^9.1.9",
+    "@salesforce/flow-node": "git+https://github.com/forcedotcom/flows.git#67e26d1d526ea80612fff133556257f24713c6ea",
     "@salesforce/kit": "^4.0.0",
     "@salesforce/sf-plugins-core": "^13.0.4",
     "ansis": "^3.17.0"
@@ -20,6 +22,7 @@
     "@types/mocha": "^10.0.10",
     "@types/node": "^18",
     "@types/sinon": "^10.0.20",
+    "c8": "^10.1.3",
     "eslint": "^10.4.0",
     "eslint-config-salesforce-typescript": "^6.0.0",
     "eslint-plugin-sf-plugin": "^3.0.1",
@@ -60,13 +63,16 @@
     ],
     "topics": {
       "flow": {
-        "description": "Commands for testing flows",
+        "description": "Inspect, export, run, delete, and test flows",
         "subtopics": {
           "run": {
-            "description": "Running flow tests"
+            "description": "Run an autolaunched flow or invoke flow tests"
           },
           "get": {
             "description": "Getting flow test results"
+          },
+          "dependencies": {
+            "description": "Inspect the callers and callees of a flow"
           }
         }
       }
@@ -88,7 +94,7 @@
     "prepack": "sf-prepack",
     "prepare": "sf-install",
     "test": "wireit",
-    "test:nuts": "nyc mocha \"**/*.nut.ts\" --slow 4500 --timeout 600000 --parallel",
+    "test:nuts": "mocha \"test/**/*.nut.ts\" --fail-zero --slow 4500 --timeout 600000 --parallel",
     "test:only": "wireit",
     "version": "oclif readme"
   },
@@ -107,7 +113,9 @@
       "files": [
         "src/**/*.ts",
         "**/tsconfig.json",
-        "messages/**"
+        "messages/**",
+        "package.json",
+        "yarn.lock"
       ],
       "output": [
         "lib/**",
@@ -154,22 +162,31 @@
       ]
     },
     "test:only": {
-      "command": "nyc mocha \"test/**/*.test.ts\"",
+      "command": "c8 mocha \"test/**/*.test.ts\" --fail-zero && node -e \"require('node:assert').ok(require('./coverage/coverage-summary.json').total.lines.total > 0, 'No source coverage recorded')\"",
       "env": {
         "FORCE_COLOR": "2"
       },
       "files": [
         "test/**/*.ts",
+        "test/**/*.mjs",
         "src/**/*.ts",
         "**/tsconfig.json",
         ".mocha*",
         "!*.nut.ts",
-        ".nycrc"
+        ".c8rc.json",
+        "package.json",
+        "yarn.lock"
       ],
-      "output": []
+      "output": [
+        "coverage/coverage-summary.json",
+        "coverage/lcov.info"
+      ],
+      "dependencies": [
+        "compile"
+      ]
     },
     "test:command-reference": {
-      "command": "node --loader ts-node/esm --no-warnings=ExperimentalWarning \"./bin/dev.js\" commandreference:generate --erroronwarnings",
+      "command": "node --loader ts-node/esm --no-warnings=ExperimentalWarning \"./bin/dev.js\" commandreference:generate --error-on-warnings",
       "files": [
         "src/**/*.ts",
         "messages/**",
@@ -209,5 +226,5 @@
   },
   "exports": "./lib/index.js",
   "type": "module",
-  "author": "Susan Gao"
+  "author": "Salesforce"
 }
