@@ -35,8 +35,12 @@ const hints = new Map([
 export const terminalText = (value: string): string =>
   stripVTControlCharacters(value).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ');
 
-export const readError = (error: unknown): Error => {
-  if (!(error instanceof FlowReadError || error instanceof FlowVersionError)) {
+const readError = (error: unknown): Error => {
+  if (error instanceof FlowVersionError) {
+    // Display reads the org limit separately. Never surface a version-service response body.
+    return new SfError(messages.getMessage('error.capacity'), error.code);
+  }
+  if (!(error instanceof FlowReadError)) {
     // A raw transport error can include the full request.
     return messages.createError('error.readFailed');
   }
@@ -47,4 +51,13 @@ export const readError = (error: unknown): Error => {
     hint ? [hint] : undefined,
     usageErrors.has(error.code) ? 2 : 1
   );
+};
+
+/** Include connection setup and synchronous validation in the same boundary as the request. */
+export const readFlow = async <T>(request: () => Promise<T>): Promise<T> => {
+  try {
+    return await request();
+  } catch (error) {
+    throw readError(error);
+  }
 };

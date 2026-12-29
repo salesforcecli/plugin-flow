@@ -19,7 +19,7 @@ import { join } from 'node:path';
 import { Messages } from '@salesforce/core';
 import { FlowExportService, type FlowExport } from '@salesforce/flow-node';
 import { Flags, SfCommand } from '@salesforce/sf-plugins-core';
-import { readError, terminalText } from '../../flowRead.js';
+import { readFlow, terminalText } from '../../flowRead.js';
 
 Messages.importMessagesDirectoryFromMetaUrl(import.meta.url);
 const messages = Messages.loadMessages('@salesforce/plugin-flow', 'flow.export');
@@ -100,9 +100,9 @@ export default class Export extends SfCommand<FlowExportResult> {
   public async run(): Promise<FlowExportResult> {
     const { flags } = await this.parse(Export);
     const org = flags['target-org'];
-    const service = new FlowExportService(org.getConnection(flags['api-version']));
-    const data = await service.retrieve(flags.flow, flags['version-number']).catch((error: unknown) => {
-      throw readError(error);
+    const data = await readFlow(() => {
+      const service = new FlowExportService(org.getConnection(flags['api-version']));
+      return service.retrieve(flags.flow, flags['version-number']);
     });
     const result = await save(flags['output-dir'], data, flags.overwrite, (warning) => this.warn(warning));
     if (!this.jsonEnabled()) {

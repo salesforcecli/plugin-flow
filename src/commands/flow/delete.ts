@@ -75,9 +75,10 @@ export default class FlowDelete extends SfCommand<FlowDeleteResult> {
 
     const org = flags['target-org'];
     const target = terminalText(org.getUsername() ?? org.getOrgId());
-    const service = new FlowDeleteService(org.getConnection(flags['api-version']));
-    const result = await service
-      .delete(
+    let result: FlowDeleteResult;
+    try {
+      const service = new FlowDeleteService(org.getConnection(flags['api-version']));
+      result = await service.delete(
         flags.flow,
         async ({ flow, versionCount }) =>
           flags['no-prompt'] ||
@@ -86,10 +87,10 @@ export default class FlowDelete extends SfCommand<FlowDeleteResult> {
             defaultAnswer: false,
             ms: 60_000,
           })
-      )
-      .catch((error: unknown) => {
-        throw deleteError(error, terminalText(flags.flow), target);
-      });
+      );
+    } catch (error) {
+      throw deleteError(error, terminalText(flags.flow), target);
+    }
 
     if (!json) this.log(messages.getMessage('success', [scope(result.flow, result.versionsDeleted, target)]));
     return result;

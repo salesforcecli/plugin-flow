@@ -8,6 +8,8 @@ Run a flow that has no trigger and display its output variables. The flow can ch
 
 Use --input or --input-file to supply a JSON object. Use ISO 8601 strings for dates and date/times, arrays for collections, and objects for records and Apex-defined values. For a record, include the sObject type in attributes.type.
 
+Save input files as UTF-8. If the CLI can't preserve a number's decimal value when sending the inputs, it exits with code 2 before running the flow.
+
 The command checks the inputs against the active version and asks for confirmation. The default answer is no. Use --no-prompt to skip confirmation. This flag is required with --json or without an interactive terminal.
 
 The command rechecks the active version immediately before sending the request. If it detects a version change, it stops. Salesforce selects the active version when it processes the request. If the connection fails after submission, check the org before trying again because the flow might have run.
@@ -34,7 +36,7 @@ Input variables for the flow as a JSON object.
 
 # flags.input-file.summary
 
-Path to a JSON file that contains the flow's input variables.
+Path to a UTF-8 JSON file that contains the flow's input variables.
 
 # flags.no-prompt.summary
 
@@ -89,6 +91,30 @@ Check the file path and read permissions.
 # error.invalidInput
 
 Provide a valid JSON object with --input or --input-file.
+
+# error.invalidEncoding
+
+The input file contains invalid UTF-8. The flow didn't run.
+
+# error.invalidEncoding.actions
+
+Save the JSON file as UTF-8 and try again.
+
+# error.inexactNumber
+
+The CLI can't preserve the exact value of a number in the input. The flow didn't run.
+
+# error.inexactNumber.actions
+
+Check the range and precision of the numbers in your input.
+
+# error.unexpected
+
+The CLI couldn't confirm whether the flow ran.
+
+# error.unexpected.actions
+
+Check the target org before trying again.
 
 # hint.input
 

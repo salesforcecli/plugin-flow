@@ -111,6 +111,7 @@ describe('flow read commands', () => {
     const config = await Config.load(fileURLToPath(new URL('../../../package.json', import.meta.url)));
     expect(config.commandIDs).to.include.members([
       'flow:list',
+      'flow:delete',
       'flow:display',
       'flow:export',
       'flow:run',
@@ -222,9 +223,42 @@ describe('flow read commands', () => {
       expect(JSON.stringify(error)).to.include('sf flow list');
     });
 
+    it('uses safe fallbacks for missing fields and renders unfamiliar API values as text', async () => {
+      display.resolves({
+        ...details,
+        description: null,
+        apiVersion: null,
+        triggerType: 'New\nTrigger',
+        triggerObject: null,
+        runInMode: 'Custom\nMode',
+      });
+      await FlowDisplay.run(args);
+      expect(ux.styledObject.firstCall.args[0]).to.include({
+        Description: 'None',
+        'API Version': 'None',
+        Trigger: 'New Trigger',
+        'Run in Mode': 'Custom Mode',
+      });
+    });
+
+    it('keeps the capacity error code without exposing server diagnostics', async () => {
+      display.rejects(new FlowVersionError('NO_ACCESS', 'private server diagnostics'));
+      await rejects(FlowDisplay.run([...args, '--json']), { exitCode: 1 });
+      const output = ux.logJson.firstCall.args[0];
+      expect(output).to.include({ name: 'NO_ACCESS', status: 1 });
+      expect(JSON.stringify(output)).to.include('permission to list flow versions').and.not.include('private server');
+    });
+
+    it('redacts synchronous connection failures before a request is made', async () => {
+      getConnection.throws(new Error('private connection details'));
+      await rejects(FlowDisplay.run([...args, '--json']), { exitCode: 1 });
+      expect(display.called).to.equal(false);
+      expect(JSON.stringify(ux.logJson.args)).not.to.include('private connection');
+    });
+
     it('cannot display incomplete results when capacity is unavailable', async () => {
-      display.rejects(new FlowVersionError('INVALID_LIST_RESPONSE', 'No version count.'));
-      await rejects(FlowDisplay.run(args), { exitCode: 1 });
+      display.rejects(new FlowVersionError('INVALID_LIST_RESPONSE', 'private diagnostics'));
+      await rejects(FlowDisplay.run(args), { exitCode: 1, message: /flow version limit/ });
       expect(ux.styledObject.called).to.equal(false);
     });
   });

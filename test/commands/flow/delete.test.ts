@@ -194,6 +194,13 @@ describe('flow delete command', () => {
     expect(output).not.to.include('private server details');
   });
 
+  it('keeps connection diagnostics private and never starts a delete when setup fails', async () => {
+    getConnection.throws(new Error('private connection details'));
+    await rejects(FlowDelete.run([...args, '--no-prompt', '--json']), { exitCode: 1 });
+    expect(remove.called).to.equal(false);
+    expect(JSON.stringify(ux.logJson.args)).not.to.include('private connection');
+  });
+
   it('does not echo sensitive transport details', async () => {
     remove.rejects(new Error('request with private data'));
     await rejects(FlowDelete.run([...args, '--no-prompt', '--json']), { exitCode: 1 });

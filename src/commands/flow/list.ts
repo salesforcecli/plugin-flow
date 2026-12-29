@@ -17,7 +17,7 @@
 import { Messages } from '@salesforce/core';
 import { FlowInventoryService, type FlowListResult } from '@salesforce/flow-node';
 import { Flags, SfCommand } from '@salesforce/sf-plugins-core';
-import { readError, terminalText } from '../../flowRead.js';
+import { readFlow, terminalText } from '../../flowRead.js';
 
 export type { FlowListResult } from '@salesforce/flow-node';
 
@@ -38,12 +38,10 @@ export default class FlowList extends SfCommand<FlowListResult> {
   public async run(): Promise<FlowListResult> {
     const { flags } = await this.parse(FlowList);
     const org = flags['target-org'];
-    const service = new FlowInventoryService(org.getConnection(flags['api-version']));
-    const result = await service
-      .list({ active: flags.active, processType: flags['process-type'] })
-      .catch((error: unknown) => {
-        throw readError(error);
-      });
+    const result = await readFlow(() => {
+      const service = new FlowInventoryService(org.getConnection(flags['api-version']));
+      return service.list({ active: flags.active, processType: flags['process-type'] });
+    });
     if (!this.jsonEnabled()) {
       this.log(messages.getMessage('heading', [terminalText(org.getUsername() ?? org.getOrgId())]));
       if (result.flows.length === 0) {

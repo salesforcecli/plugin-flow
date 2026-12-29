@@ -17,7 +17,7 @@
 import { Messages } from '@salesforce/core';
 import { FlowDetailsService, type FlowDisplayResult } from '@salesforce/flow-node';
 import { Flags, SfCommand } from '@salesforce/sf-plugins-core';
-import { readError, terminalText } from '../../flowRead.js';
+import { readFlow, terminalText } from '../../flowRead.js';
 
 export type { FlowDisplayResult } from '@salesforce/flow-node';
 
@@ -56,9 +56,9 @@ export default class FlowDisplay extends SfCommand<FlowDisplayResult> {
   public async run(): Promise<FlowDisplayResult> {
     const { flags } = await this.parse(FlowDisplay);
     const org = flags['target-org'];
-    const service = new FlowDetailsService(org.getConnection(flags['api-version']));
-    const result = await service.display(flags.flow).catch((error: unknown) => {
-      throw readError(error);
+    const result = await readFlow(() => {
+      const service = new FlowDetailsService(org.getConnection(flags['api-version']));
+      return service.display(flags.flow);
     });
     if (!this.jsonEnabled()) {
       this.log(

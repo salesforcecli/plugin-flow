@@ -382,7 +382,7 @@ FLAGS
       --api-version=<value>  Override the api version used for api requests made by this command
       --flow=<value>         (required) API name of the autolaunched flow to run.
       --input=<value>        Input variables for the flow as a JSON object.
-      --input-file=<value>   Path to a JSON file that contains the flow's input variables.
+      --input-file=<value>   Path to a UTF-8 JSON file that contains the flow's input variables.
 
 GLOBAL FLAGS
   --flags-dir=<value>  Import flag values from a directory.
@@ -396,6 +396,9 @@ DESCRIPTION
   Use --input or --input-file to supply a JSON object. Use ISO 8601 strings for dates and date/times, arrays for
   collections, and objects for records and Apex-defined values. For a record, include the sObject type in
   attributes.type.
+
+  Save input files as UTF-8. If the CLI can't preserve a number's decimal value when sending the inputs, it exits with
+  code 2 before running the flow.
 
   The command checks the inputs against the active version and asks for confirmation. The default answer is no. Use
   --no-prompt to skip confirmation. This flag is required with --json or without an interactive terminal.

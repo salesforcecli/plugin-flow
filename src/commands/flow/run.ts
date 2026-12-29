@@ -15,10 +15,11 @@
  */
 
 import { readFile } from 'node:fs/promises';
-import { stripVTControlCharacters } from 'node:util';
+import { TextDecoder } from 'node:util';
 import { Messages, SfError } from '@salesforce/core';
 import { FlowRunError, FlowRunService, type FlowRunResult } from '@salesforce/flow-node';
 import { Flags, SfCommand } from '@salesforce/sf-plugins-core';
+import { terminalText } from '../../flowRead.js';
 import { ConfirmationPrompt } from '../../ux/confirmation.js';
 import { ConfirmationTimeoutError } from '../../ux/confirmationTimeout.js';
 
@@ -36,21 +37,49 @@ const hints = new Map([
   ['RUN_UNCONFIRMED', messages.getMessage('hint.unconfirmed')],
 ]);
 
-const terminalText = (text: string): string =>
-  stripVTControlCharacters(text).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ');
+// Compare decimal values independent of spelling (0.10, 1e-1, etc.) without
+// converting the original digits to a Number or expanding a large exponent.
+const decimal = (token: string): string => {
+  const [mantissa, exponent = '0'] = token.split(/[eE]/);
+  const [whole, fraction = ''] = mantissa.split('.');
+  const digits = (whole.replace(/^-/, '') + fraction).replace(/^0+/, '');
+  if (!digits) return '0';
+  let end = digits.length;
+  while (digits[end - 1] === '0') end--;
+  const power = Number(exponent) - fraction.length + (digits.length - end);
+  return `${token.startsWith('-') ? '-' : ''}${digits.slice(0, end)}e${power}`;
+};
+
+// Node 22+ provides the original token for every primitive, including nested values.
+const checkNumber = (_key: string, value: unknown, context?: { source?: string }): unknown => {
+  if (
+    typeof value === 'number' &&
+    (!Number.isFinite(value) || !context?.source || decimal(context.source) !== decimal(String(value)))
+  ) {
+    throw messages.createError('error.inexactNumber', [], [], 2);
+  }
+  return value;
+};
+
+const readInputFile = async (file: string): Promise<string> => {
+  const bytes = await readFile(file).catch(() => {
+    throw messages.createError('error.readInputFile', [terminalText(file)], [], 2);
+  });
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw messages.createError('error.invalidEncoding', [], [], 2);
+  }
+};
 
 const readInputs = async (input?: string, file?: string): Promise<Record<string, unknown>> => {
   if (input === undefined && file === undefined) return {};
-  const raw =
-    file === undefined
-      ? input
-      : await readFile(file, 'utf8').catch(() => {
-          throw messages.createError('error.readInputFile', [terminalText(file)], [], 2);
-        });
+  const raw = file === undefined ? input : await readInputFile(file);
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw ?? '');
-  } catch {
+    parsed = JSON.parse(raw ?? '', checkNumber);
+  } catch (error) {
+    if (error instanceof SfError) throw error;
     // A parser error can include sensitive fragments of the input.
     throw messages.createError('error.invalidInput', [], [], 2);
   }
@@ -83,9 +112,10 @@ export default class Run extends SfCommand<FlowRunResult> {
     const inputs = await readInputs(flags.input, flags['input-file']);
     const org = flags['target-org'];
     const targetOrg = terminalText(org.getUsername() ?? org.getOrgId());
-    const service = new FlowRunService(org.getConnection(flags['api-version']));
-    const result = await service
-      .run(
+    let result: FlowRunResult;
+    try {
+      const service = new FlowRunService(org.getConnection(flags['api-version']));
+      result = await service.run(
         flags.flow,
         inputs,
         async ({ flow, versionNumber }) =>
@@ -95,14 +125,14 @@ export default class Run extends SfCommand<FlowRunResult> {
             defaultAnswer: false,
             ms: 60_000,
           })
-      )
-      .catch((error: unknown) => {
-        if (error instanceof ConfirmationTimeoutError) throw messages.createError('error.timeout', [], [], 69);
-        if (!(error instanceof FlowRunError)) throw error;
-        const usage = error.code === 'INVALID_FLOW_INPUT' || error.code === 'INVALID_FLOW_NAME';
-        const hint = hints.get(error.code);
-        throw new SfError(terminalText(error.message), error.code, hint ? [hint] : undefined, usage ? 2 : 1);
-      });
+      );
+    } catch (error) {
+      if (error instanceof ConfirmationTimeoutError) throw messages.createError('error.timeout', [], [], 69);
+      if (!(error instanceof FlowRunError)) throw messages.createError('error.unexpected');
+      const usage = error.code === 'INVALID_FLOW_INPUT' || error.code === 'INVALID_FLOW_NAME';
+      const hint = hints.get(error.code);
+      throw new SfError(terminalText(error.message), error.code, hint ? [hint] : undefined, usage ? 2 : 1);
+    }
     process.exitCode = result.outcome === 'Faulted' ? 1 : 0;
     if (!json) this.showResult(result, targetOrg);
     return result;

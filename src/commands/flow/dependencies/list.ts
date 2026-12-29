@@ -17,7 +17,7 @@
 import { Messages } from '@salesforce/core';
 import { FlowDependenciesService, type FlowDependenciesResult } from '@salesforce/flow-node';
 import { Flags, SfCommand } from '@salesforce/sf-plugins-core';
-import { readError, terminalText } from '../../../flowRead.js';
+import { readFlow, terminalText } from '../../../flowRead.js';
 
 export type { FlowDependenciesResult } from '@salesforce/flow-node';
 
@@ -40,14 +40,15 @@ export default class FlowDependenciesList extends SfCommand<FlowDependenciesResu
 
   public async run(): Promise<FlowDependenciesResult> {
     const { flags } = await this.parse(FlowDependenciesList);
+    const { direction } = flags;
     // The installed sf parser returns exit 1 for an invalid option. This is a usage error.
-    if (flags.direction !== undefined && flags.direction !== 'Callers' && flags.direction !== 'Callees') {
+    if (direction !== undefined && direction !== 'Callers' && direction !== 'Callees') {
       throw messages.createError('error.invalidDirection', [], [], 2);
     }
     const org = flags['target-org'];
-    const service = new FlowDependenciesService(org.getConnection(flags['api-version']));
-    const result = await service.list(flags.flow, flags.direction).catch((error: unknown) => {
-      throw readError(error);
+    const result = await readFlow(() => {
+      const service = new FlowDependenciesService(org.getConnection(flags['api-version']));
+      return service.list(flags.flow, direction);
     });
     if (!this.jsonEnabled()) {
       const heading = result.inspectedVersionStatus === 'Active' ? 'heading.active' : 'heading.latest';
